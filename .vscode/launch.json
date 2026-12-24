@@ -1,0 +1,19 @@
+{
+    "version": "2.0.0",
+    "configurations": [
+        {
+            "name": "运行西邮驿站系统 (station.exe)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/station.exe",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "C:/Program Files/RedPanda-Cpp/mingw64/bin/gdb.exe",
+            "preLaunchTask": "构建驿站系统 (GCC)"
+        }
+    ]
+}

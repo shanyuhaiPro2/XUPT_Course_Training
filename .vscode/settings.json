@@ -1,0 +1,7 @@
+{
+    "code-runner.runInTerminal": true,
+    "code-runner.saveAllFilesBeforeRun": true,
+    "code-runner.executorMap": {
+        "c": "cmd /c \"cd /d $dir && chcp 65001 >nul && gcc -std=c11 -Wall -Wextra -pedantic main.c heap.c -o station.exe && station.exe\""
+    }
+}
