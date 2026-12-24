@@ -2,12 +2,14 @@
 #define PACKAGE_H
 
 /* ==================== 系统容量与货架规格常量 ==================== */
-#define MAX_SIZE       1000  /* 优先队列最大容量（待取快递上限） */
-#define MAX_AREA       22    /* 内部全局货架编号上限：顺丰 1~3、京东 4~6、其他 7~22 */
-#define MAX_SF_SHELVES 3     /* 顺丰货架数量（内部编号 1~3） */
-#define MAX_JD_SHELVES 3     /* 京东货架数量（内部编号 4~6） */
-#define MAX_LAYER      6     /* 每个货架层号：1（最高层） ~ 6（最底层） */
-#define MAX_COL        8     /* 每层列号（格位）上限：1 ~ 8 */
+#define MAX_SIZE          1000 /* 优先队列最大容量（待取快递上限） */
+#define MAX_SF_SHELVES    3    /* 顺丰独立货架数量：1 ~ 3 号架 */
+#define MAX_JD_SHELVES    3    /* 京东独立货架数量：1 ~ 3 号架 */
+#define MAX_OTHER_SHELVES 16   /* 其他快递独立货架数量：1 ~ 16 号架 */
+#define MAX_SHELVES       16   /* 单家公司最大货架编号上限 */
+#define MAX_LAYER         6    /* 每个货架层号：1（最高层） ~ 6（最底层） */
+#define MAX_COL        8     /* 小件/加急层(1~4层)每层最大格位：1 ~ 8 */
+#define MAX_LARGE_COL  4     /* 大件底层(5~6层)每层最大格位：大件占空间，每层最多放 4 件 */
 #define HASH_BUCKETS   257   /* 哈希表桶数（取质数以降低冲突率，装填因子 < 1） */
 
 /* 快递公司类型枚举 */
@@ -34,7 +36,7 @@ typedef struct {
     int is_urgent;          /* 加急标记：1-加急（药品/证件等），0-普通 */
     int zone;               /* 功能分区：1-小件区，2-大件区，3-加急专区 */
     int company;            /* 快递公司：1-顺丰，2-京东，3-其他 */
-    int area;               /* 内部全局货架编号：顺丰 1~3、京东 4~6、其他 7~22 */
+    int area;               /* 所属公司内独立货架编号：顺丰 1~3、京东 1~3、其他 1~16 */
     int layer;              /* 层号：1（最高层） ~ 6（最底层） */
     int col;                /* 列号：1 ~ 8 */
 } Package;
@@ -130,6 +132,16 @@ int push(PriorityQueue *pq, Package p);
 int pop(PriorityQueue *pq, Package *out);
 
 /*
+ * [重点算法 6] 按指定取件码取件出库（支持堆内任意位置删除，并同步维护双哈希索引）
+ * 输入：pq - 优先队列指针；code - 目标取件码；out - 接收出库快递的结构体指针（可为 NULL）
+ * 输出：找到并成功出库返回 1，未找到或参数非法返回 0
+ * 前置条件：pq != NULL 且 code != NULL
+ * 时间复杂度：O(n)（顺序定位取件码 O(n) + 哈希删除 O(1) + 堆上浮/下沉 O(log n)）
+ * 空间复杂度：O(1)
+ */
+int remove_by_code(PriorityQueue *pq, const char *code, Package *out);
+
+/*
  * [重点算法 7] 按取件码顺序查找快递位置
  * 输入：pq - 优先队列指针；code - 待查取件码字符串；out - 输出结果指针（可为 NULL）
  * 输出：找到返回 1，未找到返回 0
@@ -159,14 +171,14 @@ int find_by_phone(const PriorityQueue *pq, const char *phone, Package result[], 
 int find_by_name(const PriorityQueue *pq, const char *name, Package result[], int capacity);
 
 /*
- * [重点算法 8] 筛选指定内部货架区域的所有待取快递，并按层号、列号升序排列
- * 输入：pq - 优先队列指针；area - 目标内部全局货架号（1~22）；result - 输出数组
- * 输出：返回该区域找到的快递总数
+ * [重点算法 8] 筛选指定快递公司及货架号的所有待取快递，并按层号、列号升序排列
+ * 输入：pq - 优先队列指针；company - 快递公司(1~3)；area - 公司内货架号(顺丰1~3/京东1~3/其他1~16)；result - 输出数组
+ * 输出：返回该货架找到的快递总数
  * 前置条件：pq != NULL 且 result != NULL（容量 >= MAX_SIZE）
  * 时间复杂度：O(n + k^2)（n 为总件数，k 为该货架件数，采用插入排序）
  * 空间复杂度：O(k)
  */
-int filter_and_sort_by_area(const PriorityQueue *pq, int area, Package result[]);
+int filter_and_sort_by_area(const PriorityQueue *pq, int company, int area, Package result[]);
 
 /*
  * [重点算法 8] 筛选指定功能分区（小件区/大件区/加急专区）的所有待取快递，

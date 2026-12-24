@@ -235,10 +235,10 @@ int push(PriorityQueue *pq, Package p) {
         return -2; /* 普通件的功能分区必须为小件区(1)或大件区(2) */
     }
 
-    /* 校验不同快递公司对应的内部货架编号范围（顺丰 1~3、京东 4~6、其他 7~22） */
+    /* 校验各快递公司独立货架编号范围（顺丰 1~3、京东 1~3、其他 1~16） */
     if ((p.company == COMPANY_SF && (p.area < 1 || p.area > MAX_SF_SHELVES)) ||
-        (p.company == COMPANY_JD && (p.area < 4 || p.area > 6)) ||
-        (p.company == COMPANY_OTHER && (p.area < 7 || p.area > MAX_AREA)) ||
+        (p.company == COMPANY_JD && (p.area < 1 || p.area > MAX_JD_SHELVES)) ||
+        (p.company == COMPANY_OTHER && (p.area < 1 || p.area > MAX_OTHER_SHELVES)) ||
         p.company < COMPANY_SF || p.company > COMPANY_OTHER ||
         p.layer < 1 || p.layer > MAX_LAYER ||
         p.col < 1 || p.col > MAX_COL) {
@@ -305,6 +305,71 @@ int pop(PriorityQueue *pq, Package *out) {
 
         /* 第三步：对新堆顶执行下沉维护堆序（内部交换会自动同步索引） */
         sift_down(pq, 0);
+    }
+    return 1;
+}
+
+/*
+ * [重点算法 6] 按指定取件码取件出库（堆内任意位置删除 + 双哈希索引 O(1) 同步维护）
+ * 思路：先定位目标下标 idx，摘除其双哈希节点，再用堆尾元素补位到 idx 并回写 heap_idx；
+ *       由于补位元素优先级可能高于父节点也可能低于子节点，因此根据父节点比较结果
+ *       选择执行 sift_up 或 sift_down 恢复堆序。
+ * 输入：pq - 优先队列指针；code - 待出库的取件码；out - 接收出库快递信息的指针（可为 NULL）
+ * 输出：成功出库返回 1，未找到或参数无效返回 0
+ * 前置条件：pq != NULL 且 code != NULL
+ * 时间复杂度：O(n)（定位 O(n) + 哈希删除 O(1) + 堆调整 O(log n)）   空间复杂度：O(1)
+ */
+int remove_by_code(PriorityQueue *pq, const char *code, Package *out) {
+    if (pq == NULL || code == NULL || pq->size <= 0) {
+        return 0;
+    }
+
+    /* 第一步：顺序定位目标取件码在堆数组中的下标 */
+    int idx = -1;
+    for (int i = 0; i < pq->size; i++) {
+        if (strcmp(pq->data[i].pickup_code, code) == 0) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx == -1) {
+        return 0; /* 未找到该取件码 */
+    }
+
+    Package target = pq->data[idx];
+    if (out != NULL) {
+        *out = target;
+    }
+
+    /* 第二步：更新各功能分区实时计数 */
+    if (target.zone == ZONE_URGENT) {
+        pq->urgent_count--;
+    } else if (target.zone == ZONE_LARGE) {
+        pq->large_count--;
+    } else {
+        pq->small_count--;
+    }
+
+    /* 第三步：从手机号和姓名两张哈希索引中 O(1) 摘除被删除包裹的节点 */
+    hash_index_remove(&pq->phone_index, pq->phone_node[idx]);
+    hash_index_remove(&pq->name_index, pq->name_node[idx]);
+
+    pq->size--;
+    if (idx < pq->size) {
+        /* 第四步：用原堆尾元素填补空缺位置 idx，并同步迁移双哈希映射 */
+        int last = pq->size;
+        pq->data[idx] = pq->data[last];
+        pq->phone_node[idx] = pq->phone_node[last];
+        pq->name_node[idx] = pq->name_node[last];
+        pq->phone_index.nodes[pq->phone_node[idx]].heap_idx = idx;
+        pq->name_index.nodes[pq->name_node[idx]].heap_idx = idx;
+
+        /* 第五步：根据与父节点的优先级关系，决定上浮或下沉恢复堆序 */
+        if (idx > 0 && is_higher_priority(&pq->data[idx], &pq->data[(idx - 1) / 2])) {
+            sift_up(pq, idx);
+        } else {
+            sift_down(pq, idx);
+        }
     }
     return 1;
 }
@@ -394,13 +459,16 @@ int find_by_name(const PriorityQueue *pq, const char *name, Package result[], in
  * ============================================================================ */
 
 /*
- * 功能：按 (area, layer, col) 三关键字比较两件快递的位置先后
+ * 功能：按 (company, area, layer, col) 四关键字比较两件快递的位置先后
  * 输入：a, b - 指向待比较快递的只读指针
  * 输出：若 a 应排在 b 前面返回 1，否则返回 0
  * 前置条件：a != NULL 且 b != NULL
  * 时间复杂度：O(1)   空间复杂度：O(1)
  */
 static int is_earlier_pos(const Package *a, const Package *b) {
+    if (a->company != b->company) {
+        return a->company < b->company;
+    }
     if (a->area != b->area) {
         return a->area < b->area;
     }
@@ -411,24 +479,24 @@ static int is_earlier_pos(const Package *a, const Package *b) {
 }
 
 /*
- * 功能：筛选指定内部货架区域的所有待取快递，并按层号、列号升序排列
+ * 功能：筛选指定快递公司及货架号的所有待取快递，并按层号、列号升序排列
  *       排序算法采用直接插入排序（稳定排序，且单架快递数量较少时常数开销极小）
- * 输入：pq - 优先队列指针；area - 目标内部全局货架号（1~22）；result - 输出数组
- * 输出：返回该区域找到的快递总数
+ * 输入：pq - 优先队列指针；company - 快递公司(1~3)；area - 公司内独立货架号；result - 输出数组
+ * 输出：返回该货架找到的快递总数
  * 前置条件：pq != NULL 且 result != NULL（容量 >= MAX_SIZE）
- * 时间复杂度：O(n + k^2)（n 为总件数，k 为该区域件数）
+ * 时间复杂度：O(n + k^2)（n 为总件数，k 为该货架件数）
  * 空间复杂度：O(k)
  */
-int filter_and_sort_by_area(const PriorityQueue *pq, int area, Package result[]) {
+int filter_and_sort_by_area(const PriorityQueue *pq, int company, int area, Package result[]) {
     if (pq == NULL || result == NULL) {
         return 0;
     }
 
     int count = 0;
 
-    /* 第一步：线性筛选出所有属于目标内部货架区域的快递 */
+    /* 第一步：线性筛选出所有属于目标快递公司与货架号的快递 */
     for (int i = 0; i < pq->size; i++) {
-        if (pq->data[i].area == area) {
+        if (pq->data[i].company == company && pq->data[i].area == area) {
             result[count++] = pq->data[i];
         }
     }

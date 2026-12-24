@@ -83,46 +83,40 @@ static const char *zone_name(int zone) {
     return "小件区";
 }
 
-/* 根据内部全局货架号（1~22）反推所属快递公司 */
-static int company_of_area(int area) {
-    if (area <= MAX_SF_SHELVES) {
-        return COMPANY_SF;
+/* 返回指定快递公司的独立货架总数（顺丰 1~3、京东 1~3、其他 1~16） */
+static int company_shelf_limit(int company) {
+    if (company == COMPANY_SF) {
+        return MAX_SF_SHELVES;
     }
-    if (area <= MAX_SF_SHELVES + MAX_JD_SHELVES) {
-        return COMPANY_JD;
-    }
-    return COMPANY_OTHER;
-}
-
-/* 将内部全局货架号（1~22）转换为公司内显示货架号（顺丰/京东 1~3，其他 1~16） */
-static int local_shelf(int company, int area) {
     if (company == COMPANY_JD) {
-        return area - MAX_SF_SHELVES;
+        return MAX_JD_SHELVES;
     }
-    if (company == COMPANY_OTHER) {
-        return area - (MAX_SF_SHELVES + MAX_JD_SHELVES);
-    }
-    return area;
+    return MAX_OTHER_SHELVES;
 }
 
-/* 将“公司 + 公司内货架号”映射为内部全局货架号（1~22） */
-static int global_shelf(int company, int shelf) {
-    if (company == COMPANY_JD) {
-        return shelf + MAX_SF_SHELVES;
+/* 按快递公司生成规范且全局唯一的取件码（顺丰 SF-架-层-号，京东 JD-架-层-号，其他 架-层-号） */
+static void format_pickup_code(int company, int shelf, int layer, int seq, char out[16]) {
+    if (company == COMPANY_SF) {
+        snprintf(out, 16, "SF-%d-%d-%02d", shelf, layer, seq);
+    } else if (company == COMPANY_JD) {
+        snprintf(out, 16, "JD-%d-%d-%02d", shelf, layer, seq);
+    } else {
+        snprintf(out, 16, "%d-%d-%02d", shelf, layer, seq);
     }
-    if (company == COMPANY_OTHER) {
-        return shelf + MAX_SF_SHELVES + MAX_JD_SHELVES;
-    }
-    return shelf;
 }
 
-/* 交互式读取快递公司和公司内货架号，返回对应的内部全局货架号（非法输入返回 -1） */
-static int read_location_area(void) {
+/* 交互式读取快递公司及其独立货架号（全部从 1 开始），成功返回 1，输入无效返回 0 */
+static int read_company_and_shelf(int *out_company, int *out_area) {
     int company = 0;
     int shelf = 0;
     for (;;) {
-        printf("快递公司 (1-顺丰, 2-京东, 3-其他): ");
-        if (scanf("%d", &company) != 1) {
+        printf("快递公司 (1-顺丰[1~%d架], 2-京东[1~%d架], 3-其他[1~%d架]): ",
+               MAX_SF_SHELVES, MAX_JD_SHELVES, MAX_OTHER_SHELVES);
+        int ret = scanf("%d", &company);
+        if (ret == EOF) {
+            return 0;
+        }
+        if (ret != 1) {
             clear_input_buffer();
             puts("输入格式无效，请输入数字 1、2 或 3。");
             continue;
@@ -133,15 +127,15 @@ static int read_location_area(void) {
         puts("公司选项无效，请输入 1、2 或 3。");
     }
 
-    int limit = (company == COMPANY_OTHER)
-                    ? (MAX_AREA - MAX_SF_SHELVES - MAX_JD_SHELVES)
-                    : MAX_SF_SHELVES;
+    int limit = company_shelf_limit(company);
     printf("%s货架号 (1~%d): ", company_name(company), limit);
     if (scanf("%d", &shelf) != 1 || shelf < 1 || shelf > limit) {
         clear_input_buffer();
-        return -1;
+        return 0;
     }
-    return global_shelf(company, shelf);
+    *out_company = company;
+    *out_area = shelf;
+    return 1;
 }
 
 /* 格式化打印单个快递的完整详细信息 */
@@ -159,7 +153,8 @@ static void print_package(const Package *p) {
     printf("收 件 人: %s\n", p->recipient);
     printf("手机号码: %s\n", p->phone);
     printf("取 件 码: %s\n", p->pickup_code);
-    printf("快递公司: %s\n", company_name(p->company));
+    printf("快递公司: %s（%d号架 第%d层 第%d列）\n",
+           company_name(p->company), p->area, p->layer, p->col);
     printf("货品分区: %s\n", zone_name(p->zone));
     printf("到件时间: %04lld-%02lld-%02lld %02lld:%02lld\n", year, month, day, hour, minute);
     printf("--------------------------------------------\n");
@@ -211,16 +206,102 @@ static int save_to_file(const PriorityQueue *pq, const char *filename) {
 
 /* ==================== 管理员核心业务交互函数 ==================== */
 
-/* 功能 1：快递入库（由取件码 货架-层-号 自动解析公司与货架坐标，无需重复输入货架位置） */
+/*
+ * 辅助函数：根据快递公司与包裹类型，自动扫描货架空位并生成唯一取件码
+ * 物理容量规则：
+ *   - 小件区(1~4层)：每层最多放 MAX_COL(8) 件
+ *   - 加急专区：优先黄金高度 2~3 层（满则扩至 1、4 层），每层最多 8 件
+ *   - 大件区(底层5~6层)：大件体积大，每层最多放 MAX_LARGE_COL(4) 件
+ * 返回：找到空位返回 1，对应区域全部放满返回 0
+ */
+static int auto_assign_slot(const PriorityQueue *pq, int company, int zone,
+                            int *out_area, int *out_layer, int *out_col, char out_code[16]) {
+    int occ[MAX_SHELVES + 1][MAX_LAYER + 1][MAX_COL + 1] = {0};
+    int layer_cnt[MAX_SHELVES + 1][MAX_LAYER + 1] = {0};
+    int limit = company_shelf_limit(company);
+
+    for (int i = 0; i < pq->size; ++i) {
+        if (pq->data[i].company != company) {
+            continue;
+        }
+        int a = pq->data[i].area;
+        int l = pq->data[i].layer;
+        int c = pq->data[i].col;
+        if (a >= 1 && a <= limit && l >= 1 && l <= MAX_LAYER && c >= 1 && c <= MAX_COL) {
+            occ[a][l][c] = 1;
+            layer_cnt[a][l]++;
+        }
+    }
+
+    int layers[4];
+    int layer_num = 0;
+    int col_limit = MAX_COL;
+
+    if (zone == ZONE_LARGE) {
+        layers[0] = 5;
+        layers[1] = 6;
+        layer_num = 2;
+        col_limit = MAX_LARGE_COL; /* 大件每层最多放 4 件 */
+    } else if (zone == ZONE_URGENT) {
+        layers[0] = 2;
+        layers[1] = 3;
+        layers[2] = 1;
+        layers[3] = 4;
+        layer_num = 4;
+        col_limit = MAX_COL;
+    } else {
+        layers[0] = 1;
+        layers[1] = 2;
+        layers[2] = 3;
+        layers[3] = 4;
+        layer_num = 4;
+        col_limit = MAX_COL;
+    }
+
+    for (int a = 1; a <= limit; ++a) {
+        for (int li = 0; li < layer_num; ++li) {
+            int l = layers[li];
+            if (layer_cnt[a][l] >= col_limit) {
+                continue; /* 该层已达物理容量上限 */
+            }
+            for (int c = 1; c <= col_limit; ++c) {
+                if (!occ[a][l][c]) {
+                    /* 生成全局唯一的规范取件码（顺丰 SF-1-2-03 / 京东 JD-1-5-01 / 其他 1-2-04） */
+                    char cand[16];
+                    int seq = c;
+                    while (seq <= 99) {
+                        format_pickup_code(company, a, l, seq, cand);
+                        if (!find_by_code(pq, cand, NULL)) {
+                            *out_area = a;
+                            *out_layer = l;
+                            *out_col = c;
+                            strncpy(out_code, cand, 15);
+                            out_code[15] = '\0';
+                            return 1;
+                        }
+                        seq++;
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+/* 功能 1：智能快递入库（先选包裹类型，系统自动查空位并生成取件码；也保留手动模式） */
 static void handle_add_package(PriorityQueue *pq) {
     Package p;
-    int area = 0;
-    int layer = 0;
-    int num = 0;
+    int mode = 1;
+    int pkg_type = 0;
 
-    printf("\n>>> 请输入新快递信息：\n");
+    printf("\n>>> 快递入库方式 (1-系统智能分配空位并生成取件码[推荐], 2-手动输入取件码): ");
+    if (scanf("%d", &mode) != 1 || (mode != 1 && mode != 2)) {
+        clear_input_buffer();
+        puts("[错误] 请输入 1 或 2。");
+        return;
+    }
 
-    printf("快递编号 (如 XY20261221999): ");
+    printf("快递编号 (如 XY20261224001): ");
     scanf("%23s", p.id);
 
     printf("收件人姓名 (无空格): ");
@@ -229,55 +310,84 @@ static void handle_add_package(PriorityQueue *pq) {
     printf("收件人手机号: ");
     scanf("%15s", p.phone);
 
-    printf("取件码 (格式 货架-层-号，如 12-3-17；顺丰1~3/京东4~6/其他7~22，层1~6): ");
-    scanf("%15s", p.pickup_code);
-    if (sscanf(p.pickup_code, "%d-%d-%d", &area, &layer, &num) != 3 ||
-        area < 1 || area > MAX_AREA ||
-        layer < 1 || layer > MAX_LAYER ||
-        num < 1) {
-        printf("[错误] 取件码格式无效！应为 货架(1~%d)-层(1~%d)-编号(>=1)，如 12-3-17。\n",
-               MAX_AREA, MAX_LAYER);
-        return;
-    }
-
-    printf("到件时间 (YYYYMMDDHHMM, 如 202612210930): ");
+    printf("到件时间 (YYYYMMDDHHMM, 如 202612241530): ");
     if (scanf("%lld", &p.arrival_time) != 1) {
         clear_input_buffer();
-        printf("[错误] 到件时间格式非法！\n");
+        puts("[错误] 到件时间格式非法！");
         return;
     }
 
-    printf("是否加急 (1-加急专区, 0-普通): ");
-    if (scanf("%d", &p.is_urgent) != 1 || (p.is_urgent != 0 && p.is_urgent != 1)) {
+    printf("包裹类型 (1-普通小件[1~4层/每层8件], 2-大件重物[5~6层/每层限4件], 3-加急件[优先2~3层]): ");
+    if (scanf("%d", &pkg_type) != 1 || pkg_type < 1 || pkg_type > 3) {
         clear_input_buffer();
-        printf("[错误] 加急标记只能输入 0 或 1！\n");
+        puts("[错误] 包裹类型只能输入 1、2 或 3！");
         return;
     }
 
-    if (p.is_urgent == 1) {
+    if (pkg_type == 3) {
+        p.is_urgent = 1;
         p.zone = ZONE_URGENT;
+    } else if (pkg_type == 2) {
+        p.is_urgent = 0;
+        p.zone = ZONE_LARGE;
     } else {
-        printf("货品分区 (1-小件区[推荐1~4层], 2-大件区[推荐底层5~6层]): ");
-        if (scanf("%d", &p.zone) != 1 || (p.zone != ZONE_SMALL && p.zone != ZONE_LARGE)) {
+        p.is_urgent = 0;
+        p.zone = ZONE_SMALL;
+    }
+
+    if (mode == 1) {
+        printf("快递公司 (1-顺丰, 2-京东, 3-其他): ");
+        if (scanf("%d", &p.company) != 1 || p.company < COMPANY_SF || p.company > COMPANY_OTHER) {
             clear_input_buffer();
-            printf("[错误] 普通件分区只能输入 1（小件区）或 2（大件区）！\n");
+            puts("[错误] 快递公司只能输入 1、2 或 3！");
             return;
         }
-    }
-
-    /* 由取件码自动推导所属公司与内部货架坐标 */
-    p.area = area;
-    p.company = company_of_area(area);
-    p.layer = layer;
-    p.col = ((num - 1) % MAX_COL) + 1;
-
-    if (p.zone == ZONE_LARGE && p.layer < 5) {
-        printf("[温馨提示] 大件快递建议放置在底层第 5~6 层以防滑落，本次仍按第 %d 层入库。\n", p.layer);
+        if (!auto_assign_slot(pq, p.company, p.zone, &p.area, &p.layer, &p.col, p.pickup_code)) {
+            printf("\n" CLR_RED "[失败] 【%s】的【%s】货架空位已满，无法自动分配！" CLR_RESET "\n",
+                   company_name(p.company), zone_name(p.zone));
+            return;
+        }
+        printf("\n" CLR_CYAN ">>> [智能分配完成]" CLR_RESET "\n");
+        printf("    包裹类型：%s%s" CLR_RESET "（%s）\n",
+               zone_color(p.zone), zone_name(p.zone),
+               p.zone == ZONE_LARGE ? "底层大件格位·每层限4件" : "常规格位·每层8件");
+        printf("    分配货架：%s %d架 第%d层 第%d列\n",
+               company_name(p.company), p.area, p.layer, p.col);
+        printf("    生成取件码：" CLR_BOLD "%s" CLR_RESET "\n", p.pickup_code);
+    } else {
+        int shelf = 0, layer = 0, num = 0;
+        printf("取件码 (顺丰如 SF-1-2-03 / 京东如 JD-1-5-01 / 其他如 12-3-05): ");
+        scanf("%15s", p.pickup_code);
+        if (strncmp(p.pickup_code, "SF-", 3) == 0 &&
+            sscanf(p.pickup_code + 3, "%d-%d-%d", &shelf, &layer, &num) == 3) {
+            p.company = COMPANY_SF;
+        } else if (strncmp(p.pickup_code, "JD-", 3) == 0 &&
+                   sscanf(p.pickup_code + 3, "%d-%d-%d", &shelf, &layer, &num) == 3) {
+            p.company = COMPANY_JD;
+        } else if (sscanf(p.pickup_code, "%d-%d-%d", &shelf, &layer, &num) == 3) {
+            p.company = COMPANY_OTHER;
+        } else {
+            puts("[错误] 取件码格式无效！顺丰用 SF-架-层-号，京东用 JD-架-层-号，其他用 架-层-号。");
+            return;
+        }
+        int limit = company_shelf_limit(p.company);
+        if (shelf < 1 || shelf > limit || layer < 1 || layer > MAX_LAYER || num < 1) {
+            printf("[错误] 货架号或层号越界！%s货架范围 1~%d，层号 1~%d。\n",
+                   company_name(p.company), limit, MAX_LAYER);
+            return;
+        }
+        p.area = shelf;
+        p.layer = layer;
+        p.col = ((num - 1) % (p.zone == ZONE_LARGE ? MAX_LARGE_COL : MAX_COL)) + 1;
+        if (p.zone == ZONE_LARGE && p.layer < 5) {
+            printf(CLR_YELLOW "[温馨提示] 大件快递建议放在底层第 5~6 层以防滑落，本次按第 %d 层入库。" CLR_RESET "\n", p.layer);
+        }
     }
 
     int res = push(pq, p);
     if (res == 1) {
-        printf("\n[成功] 快递 %s（%s | %s | 取件码 %s）已入库！当前待取: %d（加急 %d | 大件 %d | 小件 %d）\n",
+        printf("\n" CLR_GREEN "[成功] 快递 %s（%s | %s | 取件码 %s）已入库！" CLR_RESET
+               "当前待取: %d（加急 %d | 大件 %d | 小件 %d）\n",
                p.id, company_name(p.company), zone_name(p.zone), p.pickup_code, pq->size,
                pq->urgent_count, pq->large_count, pq->small_count);
     } else if (res == 0) {
@@ -285,11 +395,11 @@ static void handle_add_package(PriorityQueue *pq) {
     } else if (res == -1) {
         printf("\n[失败] 取件码 %s 已存在，请勿重复录入！\n", p.pickup_code);
     } else if (res == -2) {
-        printf("\n[失败] 取件码对应的货架或分区无效。\n");
+        printf("\n[失败] 货架坐标或分区无效。\n");
     }
 }
 
-/* 功能 2：取件出库（优先队列队首出队） */
+/* 功能 2：优先调度出库（优先队列队首出队） */
 static void handle_pop_package(PriorityQueue *pq) {
     Package out;
     if (pop(pq, &out) == 1) {
@@ -302,33 +412,155 @@ static void handle_pop_package(PriorityQueue *pq) {
     }
 }
 
-/* 功能 3：按取件码查询快递信息（取件码本身即包含货架-层-编号位置） */
-static void handle_find_package(const PriorityQueue *pq) {
+/* 功能 3：管理员按取件码指定出库（人工核销 / 退件处理） */
+static void handle_admin_remove_by_code(PriorityQueue *pq) {
     char code[16];
     Package out;
-    printf("\n请输入要查询的取件码 (如 12-3-17): ");
-    scanf("%15s", code);
-
-    if (find_by_code(pq, code, &out) == 1) {
-        printf("\n>>> 查询成功！（%s | %s）\n", company_name(out.company), zone_name(out.zone));
+    printf("\n请输入要核销/出库的取件码 (如 12-3-17): ");
+    if (scanf("%15s", code) != 1) {
+        return;
+    }
+    if (remove_by_code(pq, code, &out) == 1) {
+        printf("\n" CLR_GREEN ">>> [指定出库成功] 以下快递已核销出库：" CLR_RESET "\n");
         print_package(&out);
+        printf("[提示] 剩余待取: %d 件（加急专区 %d | 大件区 %d | 小件区 %d）\n",
+               pq->size, pq->urgent_count, pq->large_count, pq->small_count);
     } else {
-        printf("\n[提示] 未找到取件码为 %s 的快递，请核对后重试！\n", code);
+        printf("\n" CLR_RED "[提示] 未找到取件码为 %s 的待取快递！" CLR_RESET "\n", code);
     }
 }
 
-/* 功能 4：按货架区域筛选并按 (层号, 列号) 升序展示 */
+/* 功能 8：超期滞留件排查（筛选早于截止时间且尚未取走的包裹，按到件时间升序提醒催取） */
+static void handle_check_overdue(const PriorityQueue *pq) {
+    long long deadline = 0;
+    printf("\n请输入滞留判定截止时间 (YYYYMMDDHHMM，例如 202612210000 表示早于该时间均视为滞留): ");
+    if (scanf("%lld", &deadline) != 1) {
+        clear_input_buffer();
+        puts("[错误] 时间格式无效！");
+        return;
+    }
+
+    Package overdue[MAX_SIZE];
+    int count = 0;
+    for (int i = 0; i < pq->size; ++i) {
+        if (pq->data[i].arrival_time < deadline) {
+            overdue[count++] = pq->data[i];
+        }
+    }
+
+    if (count == 0) {
+        printf("\n" CLR_GREEN "[提示] 没有早于 %lld 的滞留快递，货架周转良好！" CLR_RESET "\n", deadline);
+        return;
+    }
+
+    /* 按到件时间从早到晚插入排序，最久未取的排在最前面优先催取 */
+    for (int i = 1; i < count; ++i) {
+        Package key = overdue[i];
+        int j = i - 1;
+        while (j >= 0 && overdue[j].arrival_time > key.arrival_time) {
+            overdue[j + 1] = overdue[j];
+            j--;
+        }
+        overdue[j + 1] = key;
+    }
+
+    printf("\n" CLR_RED ">>> 共排查出 %d 件超期滞留快递（按到件时间从早到晚排列）：" CLR_RESET "\n\n", count);
+    fputs(CLR_CYAN CLR_BOLD, stdout);
+    print_padded("到件时间", 18);
+    print_padded("取件码", 11);
+    print_padded("货架位置", 18);
+    print_padded("分区", 11);
+    print_padded("收件人", 10);
+    print_padded("手机号", 14);
+    fputs(CLR_RESET "\n", stdout);
+    puts(CLR_DIM "----------------------------------------------------------------------------------" CLR_RESET);
+    for (int i = 0; i < count; ++i) {
+        long long t = overdue[i].arrival_time;
+        char tbuf[24];
+        char loc[32];
+        snprintf(tbuf, sizeof(tbuf), "%04lld-%02lld-%02lld %02lld:%02lld",
+                 t / 100000000LL, (t / 1000000LL) % 100, (t / 10000LL) % 100,
+                 (t / 100LL) % 100, t % 100);
+        snprintf(loc, sizeof(loc), "%s%d架-%d层-%d列",
+                 company_name(overdue[i].company),
+                 overdue[i].area,
+                 overdue[i].layer, overdue[i].col);
+
+        print_padded(tbuf, 18);
+        fputs(CLR_BOLD, stdout);
+        print_padded(overdue[i].pickup_code, 11);
+        fputs(CLR_RESET, stdout);
+        print_padded(loc, 18);
+        fputs(zone_color(overdue[i].zone), stdout);
+        print_padded(zone_name(overdue[i].zone), 11);
+        fputs(CLR_RESET, stdout);
+        print_padded(overdue[i].recipient, 10);
+        printf("%s\n", overdue[i].phone);
+    }
+}
+
+/* 功能 4（合并）：管理员综合查询快递（取件码 / 手机号哈希 / 姓名哈希统一入口） */
+static void handle_admin_search(const PriorityQueue *pq) {
+    int mode = 0;
+    printf("\n查询方式 (1-按取件码, 2-按手机号[哈希], 3-按收件人姓名[哈希], 0-返回): ");
+    if (scanf("%d", &mode) != 1) {
+        clear_input_buffer();
+        puts("[错误] 请输入数字 0~3。");
+        return;
+    }
+    if (mode == 0) {
+        return;
+    }
+
+    if (mode == 1) {
+        char code[16];
+        Package out;
+        printf("请输入要查询的取件码 (如 SF-1-2-03 / JD-1-5-01 / 12-3-05): ");
+        scanf("%15s", code);
+        if (find_by_code(pq, code, &out) == 1) {
+            printf("\n>>> 查询成功！（%s | %s）\n", company_name(out.company), zone_name(out.zone));
+            print_package(&out);
+        } else {
+            printf("\n[提示] 未找到取件码为 %s 的快递，请核对后重试！\n", code);
+        }
+        return;
+    }
+
+    if (mode == 2 || mode == 3) {
+        char key[32];
+        Package result[MAX_SIZE];
+        printf(mode == 2 ? "请输入手机号: " : "请输入收件人姓名: ");
+        scanf("%31s", key);
+
+        int count = (mode == 2)
+                        ? find_by_phone(pq, key, result, MAX_SIZE)
+                        : find_by_name(pq, key, result, MAX_SIZE);
+        if (count == 0) {
+            printf("\n[提示] 未找到与 \"%s\" 匹配的待取快递。\n", key);
+            return;
+        }
+        printf("\n>>> 哈希索引检索成功！共找到 %d 件匹配快递：\n", count);
+        for (int i = 0; i < count; i++) {
+            printf("[第 %d/%d 件]\n", i + 1, count);
+            print_package(&result[i]);
+        }
+        return;
+    }
+
+    puts("[错误] 无效选项，请输入 0~3。");
+}
+
+/* 功能 5：按快递公司及货架号筛选并按 (层号, 列号) 升序展示 */
 static void handle_filter_area(const PriorityQueue *pq) {
-    int area = read_location_area();
-    if (area < 0) {
+    int comp = 0;
+    int shelf = 0;
+    if (!read_company_and_shelf(&comp, &shelf)) {
         puts("货架输入无效。");
         return;
     }
 
-    int comp = company_of_area(area);
-    int shelf = local_shelf(comp, area);
     Package result[MAX_SIZE];
-    int count = filter_and_sort_by_area(pq, area, result);
+    int count = filter_and_sort_by_area(pq, comp, shelf, result);
     if (count == 0) {
         printf("\n[提示] %s %d号架当前没有任何待取快递。\n", company_name(comp), shelf);
         return;
@@ -350,16 +582,14 @@ static void handle_filter_area(const PriorityQueue *pq) {
     }
 }
 
-/* 功能 5（亮点）：货架占用可视化字符画视图（区分小件/大件/加急） */
+/* 功能 6（亮点）：货架占用可视化字符画视图（区分小件/大件/加急与分层容量） */
 static void handle_visualize_area(const PriorityQueue *pq) {
-    int area = read_location_area();
-    if (area < 0) {
+    int comp = 0;
+    int shelf = 0;
+    if (!read_company_and_shelf(&comp, &shelf)) {
         puts("货架输入无效。");
         return;
     }
-
-    int comp = company_of_area(area);
-    int shelf = local_shelf(comp, area);
 
     /* grid[layer][col]: 0-空, 1-小件, 2-大件, 3-加急（同格多件按 3 > 2 > 1 高亮） */
     int grid[MAX_LAYER + 1][MAX_COL + 1] = {0};
@@ -369,7 +599,7 @@ static void handle_visualize_area(const PriorityQueue *pq) {
     int small_cnt = 0;
 
     for (int i = 0; i < pq->size; i++) {
-        if (pq->data[i].area == area) {
+        if (pq->data[i].company == comp && pq->data[i].area == shelf) {
             int l = pq->data[i].layer;
             int c = pq->data[i].col;
             int z = pq->data[i].zone;
@@ -387,66 +617,51 @@ static void handle_visualize_area(const PriorityQueue *pq) {
         }
     }
 
-    printf("\n======== %s %d号架占用视图 (%d层×%d列，1层最高/6层最低) ========\n",
-           company_name(comp), shelf, MAX_LAYER, MAX_COL);
+    printf("\n======== %s %d号架占用视图 (1~4层小件/加急限8件 | 5~6层大件限4件) ========\n",
+           company_name(comp), shelf);
     printf("图例：[ ] 空   [■] 小件   [◆] 大件   [★] 加急\n\n");
     for (int l = 1; l <= MAX_LAYER; l++) {
         printf("第%d层%s: ", l, l == 1 ? "(顶)" : (l == MAX_LAYER ? "(底)" : "    "));
-        for (int c = 1; c <= MAX_COL; c++) {
-            if (grid[l][c] == ZONE_URGENT) {
-                printf("[★] ");
-            } else if (grid[l][c] == ZONE_LARGE) {
-                printf("[◆] ");
-            } else if (grid[l][c] == ZONE_SMALL) {
-                printf("[■] ");
-            } else {
-                printf("[ ] ");
+        if (l >= 5) {
+            /* 底层大件区：显示 4 个宽格位（若历史数据 5~8 列有件也保留展示） */
+            for (int c = 1; c <= MAX_LARGE_COL; c++) {
+                if (grid[l][c] == ZONE_URGENT) {
+                    printf("[  ★  ] ");
+                } else if (grid[l][c] == ZONE_LARGE) {
+                    printf("[  ◆  ] ");
+                } else if (grid[l][c] == ZONE_SMALL) {
+                    printf("[  ■  ] ");
+                } else {
+                    printf("[     ] ");
+                }
             }
+            printf(CLR_DIM "(大件层·限%d件)" CLR_RESET "\n", MAX_LARGE_COL);
+        } else {
+            for (int c = 1; c <= MAX_COL; c++) {
+                if (grid[l][c] == ZONE_URGENT) {
+                    printf("[★] ");
+                } else if (grid[l][c] == ZONE_LARGE) {
+                    printf("[◆] ");
+                } else if (grid[l][c] == ZONE_SMALL) {
+                    printf("[■] ");
+                } else {
+                    printf("[ ] ");
+                }
+            }
+            printf(CLR_DIM "(常规层·限%d件)" CLR_RESET "\n", MAX_COL);
         }
-        printf("\n");
     }
     printf("            ");
     for (int c = 1; c <= MAX_COL; c++) {
         printf("%d   ", c);
     }
-    printf("(列号)\n");
-    printf("==================================================\n");
+    printf("(常规列号；底层大件对应 1~%d 宽格)\n", MAX_LARGE_COL);
+    printf("==================================================================\n");
     printf("该架共 %d 件待取（加急 %d | 大件 %d | 小件 %d）。\n",
            total, urgent_cnt, large_cnt, small_cnt);
 }
 
-/* 功能 6（拓展）：管理员按手机号或姓名使用哈希索引查询全部匹配快递 */
-static void handle_admin_index_search(const PriorityQueue *pq) {
-    int mode = 0;
-    char key[32];
-    Package result[MAX_SIZE];
-
-    printf("\n查询方式 (1-按手机号, 2-按姓名): ");
-    if (scanf("%d", &mode) != 1 || (mode != 1 && mode != 2)) {
-        clear_input_buffer();
-        puts("[错误] 请输入 1 或 2。");
-        return;
-    }
-
-    printf(mode == 1 ? "请输入手机号: " : "请输入收件人姓名: ");
-    scanf("%31s", key);
-
-    int count = (mode == 1)
-                    ? find_by_phone(pq, key, result, MAX_SIZE)
-                    : find_by_name(pq, key, result, MAX_SIZE);
-    if (count == 0) {
-        printf("\n[提示] 未找到与 \"%s\" 匹配的待取快递。\n", key);
-        return;
-    }
-
-    printf("\n>>> 哈希索引检索成功！共找到 %d 件匹配快递：\n", count);
-    for (int i = 0; i < count; i++) {
-        printf("[第 %d/%d 件]\n", i + 1, count);
-        print_package(&result[i]);
-    }
-}
-
-/* 功能 7（拓展）：按货品功能分区（小件区/大件区/加急专区）批量筛选并排序展示 */
+/* 功能 7：按货品功能分区（小件区/大件区/加急专区）批量筛选并排序展示 */
 static void handle_filter_zone(const PriorityQueue *pq) {
     int zone = 0;
     printf("\n请选择功能分区 (1-小件区, 2-大件区, 3-加急专区): ");
@@ -463,7 +678,7 @@ static void handle_filter_zone(const PriorityQueue *pq) {
         return;
     }
 
-    printf("\n>>> %s共有 %d 件待取快递（按货架、层号、列号升序排列）：\n",
+    printf("\n>>> %s共有 %d 件待取快递（按公司、货架、层号、列号升序排列）：\n",
            zone_name(zone), count);
     printf("%-10s %-6s %-6s %-12s %-10s %-16s\n",
            "货架", "层号", "列号", "取件码", "收件人", "快递编号");
@@ -471,7 +686,7 @@ static void handle_filter_zone(const PriorityQueue *pq) {
     for (int i = 0; i < count; i++) {
         printf("%s%2d架  第%d层  第%d列  %-12s %-10s %-16s\n",
                company_name(result[i].company),
-               local_shelf(result[i].company, result[i].area),
+               result[i].area,
                result[i].layer,
                result[i].col,
                result[i].pickup_code,
@@ -503,23 +718,51 @@ static int admin_login(void) {
     return 0;
 }
 
-/* 辅助函数：简洁打印一批快递的取件码、分区、收件人与快递编号（无货架位置列，中英文精确对齐） */
+/* 辅助函数：按 (快递公司, 货架号, 层号, 列号) 升序整理用户待取清单，方便一趟按货架顺序拿完 */
+static void sort_packages_for_pickup(Package list[], int count) {
+    for (int i = 1; i < count; ++i) {
+        Package key = list[i];
+        int j = i - 1;
+        while (j >= 0 &&
+               (list[j].company > key.company ||
+                (list[j].company == key.company && list[j].area > key.area) ||
+                (list[j].company == key.company && list[j].area == key.area && list[j].layer > key.layer) ||
+                (list[j].company == key.company && list[j].area == key.area && list[j].layer == key.layer && list[j].col > key.col))) {
+            list[j + 1] = list[j];
+            j--;
+        }
+        list[j + 1] = key;
+    }
+}
+
+/* 辅助函数：打印用户待取快递清单（含快递公司与货架位置，中英文精确对齐） */
 static void print_package_table(const Package list[], int count) {
-    printf("\n" CLR_GREEN ">>> 共找到 %d 件待取快递：" CLR_RESET "\n\n", count);
+    printf("\n" CLR_GREEN ">>> 共找到 %d 件待取快递（已按货架顺序排列）：" CLR_RESET "\n\n", count);
     fputs(CLR_CYAN CLR_BOLD, stdout);
     print_padded("取件码", 12);
-    print_padded("分区", 12);
+    print_padded("公司", 8);
+    print_padded("货架位置", 18);
+    print_padded("分区", 11);
     print_padded("收件人", 10);
     print_padded("快递编号", 16);
     fputs(CLR_RESET "\n", stdout);
-    puts(CLR_DIM "--------------------------------------------------" CLR_RESET);
+    puts(CLR_DIM "---------------------------------------------------------------------------" CLR_RESET);
     for (int i = 0; i < count; ++i) {
+        char loc[32];
+        snprintf(loc, sizeof(loc), "%d架-%d层-%d列",
+                 list[i].area,
+                 list[i].layer,
+                 list[i].col);
+
         fputs(CLR_BOLD, stdout);
         print_padded(list[i].pickup_code, 12);
         fputs(CLR_RESET, stdout);
 
+        print_padded(company_name(list[i].company), 8);
+        print_padded(loc, 18);
+
         fputs(zone_color(list[i].zone), stdout);
-        print_padded(zone_name(list[i].zone), 12);
+        print_padded(zone_name(list[i].zone), 11);
         fputs(CLR_RESET, stdout);
 
         print_padded(list[i].recipient, 10);
@@ -527,37 +770,53 @@ static void print_package_table(const Package list[], int count) {
     }
 }
 
-/* 普通用户查询：先选定快递公司，再按手机号或姓名查询；若姓名存在重名则提示输入手机号区分 */
-static void handle_user_search(const PriorityQueue *pq, int company, int by_name) {
+/* 辅助函数：提醒收件人名下是否还有未取快递（防止漏拿） */
+static void remind_remaining_packages(const PriorityQueue *pq, const char *phone, const char *recipient) {
+    Package rest[MAX_SIZE];
+    int rem = find_by_phone(pq, phone, rest, MAX_SIZE);
+    if (rem <= 0) {
+        printf(CLR_GREEN "[提醒] %s 名下已无其他待取快递，全部取齐！" CLR_RESET "\n", recipient);
+        return;
+    }
+    sort_packages_for_pickup(rest, rem);
+    printf(CLR_YELLOW "[提醒] %s 名下还有 %d 件待取快递（别漏拿）：" CLR_RESET "\n", recipient, rem);
+    for (int i = 0; i < rem; ++i) {
+        printf("  - " CLR_BOLD "%s" CLR_RESET "（%s %d架-%d层-%d列 | %s）\n",
+               rest[i].pickup_code,
+               company_name(rest[i].company),
+               rest[i].area,
+               rest[i].layer,
+               rest[i].col,
+               zone_name(rest[i].zone));
+    }
+}
+
+/* 普通用户查询并支持现场取件出库：跨快递公司一次查全；重名时自动提示输入手机号确认 */
+static void handle_user_search_and_pickup(PriorityQueue *pq, int by_name) {
     char key[32];
-    Package all_hits[MAX_SIZE];
-    Package filtered[MAX_SIZE];
+    Package hits[MAX_SIZE];
     int match_count = 0;
+    char target_phone[16] = "";
+    char target_name[32] = "";
 
     printf(by_name ? "请输入收件人姓名：" : "请输入手机号：");
-    scanf("%31s", key);
-
-    int raw_count = by_name ? find_by_name(pq, key, all_hits, MAX_SIZE)
-                            : find_by_phone(pq, key, all_hits, MAX_SIZE);
-
-    /* 仅保留用户所选快递公司的包裹 */
-    for (int i = 0; i < raw_count; ++i) {
-        if (all_hits[i].company == company) {
-            filtered[match_count++] = all_hits[i];
-        }
-    }
-
-    if (match_count == 0) {
-        printf("\n" CLR_YELLOW "[提示] 在【%s】名下没有找到匹配的待取快递。" CLR_RESET "\n",
-               company_name(company));
+    if (scanf("%31s", key) != 1) {
         return;
     }
 
-    /* 若按姓名查询，检查是否存在多个不同手机号（重名） */
+    match_count = by_name ? find_by_name(pq, key, hits, MAX_SIZE)
+                          : find_by_phone(pq, key, hits, MAX_SIZE);
+
+    if (match_count == 0) {
+        printf("\n" CLR_YELLOW "[提示] 没有找到与“%s”匹配的待取快递。" CLR_RESET "\n", key);
+        return;
+    }
+
+    /* 若按姓名查询，检查是否存在多位不同手机号的重名收件人 */
     if (by_name) {
         int distinct_phones = 1;
         for (int i = 1; i < match_count; ++i) {
-            if (strcmp(filtered[i].phone, filtered[0].phone) != 0) {
+            if (strcmp(hits[i].phone, hits[0].phone) != 0) {
                 distinct_phones++;
                 break;
             }
@@ -567,70 +826,166 @@ static void handle_user_search(const PriorityQueue *pq, int company, int by_name
             Package by_phone[MAX_SIZE];
             int final_count = 0;
 
-            printf("\n" CLR_YELLOW "[提示] 在【%s】发现多位名叫“%s”的收件人，请输入手机号确认：" CLR_RESET,
-                   company_name(company), key);
-            scanf("%15s", phone);
-
+            printf("\n" CLR_YELLOW "[提示] 发现多位名叫“%s”的收件人，请输入手机号确认身份：" CLR_RESET, key);
+            if (scanf("%15s", phone) != 1) {
+                return;
+            }
             for (int i = 0; i < match_count; ++i) {
-                if (strcmp(filtered[i].phone, phone) == 0) {
-                    by_phone[final_count++] = filtered[i];
+                if (strcmp(hits[i].phone, phone) == 0) {
+                    by_phone[final_count++] = hits[i];
                 }
             }
             if (final_count == 0) {
-                printf("\n" CLR_RED "[提示] 在【%s】未找到姓名“%s”且手机号为 %s 的待取快递。" CLR_RESET "\n",
-                       company_name(company), key, phone);
+                printf("\n" CLR_RED "[提示] 未找到姓名“%s”且手机号为 %s 的待取快递。" CLR_RESET "\n",
+                       key, phone);
                 return;
             }
-            print_package_table(by_phone, final_count);
-            return;
+            for (int i = 0; i < final_count; ++i) {
+                hits[i] = by_phone[i];
+            }
+            match_count = final_count;
         }
     }
 
-    print_package_table(filtered, match_count);
+    strncpy(target_phone, hits[0].phone, sizeof(target_phone) - 1);
+    strncpy(target_name, hits[0].recipient, sizeof(target_name) - 1);
+
+    /* 查完后进入取件闭环：支持逐件输入取件码出库、输入 all 一键全取，或输入 0 暂不取件 */
+    for (;;) {
+        match_count = find_by_phone(pq, target_phone, hits, MAX_SIZE);
+        if (match_count == 0) {
+            printf("\n" CLR_GREEN "[完成] %s 名下全部快递均已取走！" CLR_RESET "\n", target_name);
+            return;
+        }
+        sort_packages_for_pickup(hits, match_count);
+        print_package_table(hits, match_count);
+
+        char action[24];
+        printf("\n" CLR_CYAN "是否立即取件？" CLR_RESET
+               "输入取件码出库 / 输入 " CLR_BOLD "all" CLR_RESET " 一键全取 / 输入 " CLR_BOLD "0" CLR_RESET " 返回：");
+        if (scanf("%23s", action) != 1) {
+            return;
+        }
+        if (strcmp(action, "0") == 0) {
+            return;
+        }
+
+        if (strcmp(action, "all") == 0 || strcmp(action, "ALL") == 0) {
+            int picked_cnt = 0;
+            for (int i = 0; i < match_count; ++i) {
+                Package out;
+                if (remove_by_code(pq, hits[i].pickup_code, &out)) {
+                    picked_cnt++;
+                }
+            }
+            printf("\n" CLR_GREEN ">>> [一键取件成功] 共取出 %d 件快递（收件人：%s）。" CLR_RESET "\n",
+                   picked_cnt, target_name);
+            return;
+        }
+
+        /* 校验输入的取件码是否属于当前查询到的本人待取清单 */
+        int in_list = 0;
+        for (int i = 0; i < match_count; ++i) {
+            if (strcmp(hits[i].pickup_code, action) == 0) {
+                in_list = 1;
+                break;
+            }
+        }
+        if (!in_list) {
+            printf(CLR_RED "[提示] 取件码 %s 不在当前待取清单中，请核对后重新输入。" CLR_RESET "\n", action);
+            continue;
+        }
+
+        Package picked;
+        if (remove_by_code(pq, action, &picked)) {
+            printf("\n" CLR_GREEN ">>> [取件成功] 已出库：%s（%s %d架-%d层-%d列 | %s | %s）" CLR_RESET "\n",
+                   picked.pickup_code,
+                   company_name(picked.company),
+                   picked.area,
+                   picked.layer,
+                   picked.col,
+                   zone_name(picked.zone),
+                   picked.id);
+        }
+    }
 }
 
-/* 普通用户子菜单：第一步选择快递公司，第二步选择按手机号或姓名查询 */
-static void user_page(const PriorityQueue *pq) {
-    int company;
+/* 普通用户直接凭取件码取件（适合短信已有取件码或帮室友代取） */
+static void handle_user_pickup_by_code(PriorityQueue *pq) {
+    char code[16];
+    Package target;
+
+    printf("请输入取件码（如 SF-1-2-03 / JD-1-5-01 / 12-3-05）：");
+    if (scanf("%15s", code) != 1) {
+        return;
+    }
+    if (!find_by_code(pq, code, &target)) {
+        printf("\n" CLR_RED "[提示] 未找到取件码为 %s 的待取快递，请检查是否输错或已取走。" CLR_RESET "\n", code);
+        return;
+    }
+
+    printf("\n" CLR_CYAN "--- 请核对包裹信息 ---" CLR_RESET "\n");
+    printf("取 件 码：" CLR_BOLD "%s" CLR_RESET "\n", target.pickup_code);
+    printf("快递公司：%s\n", company_name(target.company));
+    printf("货架位置：%s %d架 第%d层 第%d列\n",
+           company_name(target.company),
+           target.area,
+           target.layer,
+           target.col);
+    printf("货品分区：%s%s" CLR_RESET "\n", zone_color(target.zone), zone_name(target.zone));
+    printf("收 件 人：%s\n", target.recipient);
+    printf("快递编号：%s\n", target.id);
+
+    char confirm[8];
+    printf("\n确认取出该快递吗？(y/n)：");
+    if (scanf("%7s", confirm) != 1) {
+        return;
+    }
+    if (confirm[0] != 'y' && confirm[0] != 'Y') {
+        puts(CLR_DIM "已取消取件。" CLR_RESET);
+        return;
+    }
+
+    Package picked;
+    if (remove_by_code(pq, code, &picked)) {
+        printf("\n" CLR_GREEN ">>> [取件成功] 快递 %s（取件码 %s）已核销出库！" CLR_RESET "\n",
+               picked.id, picked.pickup_code);
+        remind_remaining_packages(pq, picked.phone, picked.recipient);
+    } else {
+        puts(CLR_RED "[失败] 出库失败，请重试。" CLR_RESET);
+    }
+}
+
+/* 普通用户子菜单：贴合真实驿站取件习惯（一次查全 + 扫码/取件码直接出库） */
+static void user_page(PriorityQueue *pq) {
+    int choice;
     for (;;) {
-        puts("\n" CLR_CYAN CLR_BOLD "========== 普通用户页面 ==========" CLR_RESET);
-        puts("第一步：请选择快递公司");
-        puts(CLR_BOLD "1." CLR_RESET " 顺丰   "
-             CLR_BOLD "2." CLR_RESET " 京东   "
-             CLR_BOLD "3." CLR_RESET " 其他   "
-             CLR_DIM "0. 返回首页" CLR_RESET);
-        printf("请选择: ");
-        company = -1;
-        if (scanf("%d", &company) != 1) {
+        puts("\n" CLR_CYAN CLR_BOLD "========== 普通用户取件中心 ==========" CLR_RESET);
+        puts(CLR_BOLD "  1." CLR_RESET " 按手机号查询（一次查全）");
+        puts(CLR_BOLD "  2." CLR_RESET " 按姓名查询（重名再查手机号）");
+        puts(CLR_BOLD "  3." CLR_RESET " 凭取件码直接取件（自取 / 帮室友代取）");
+        puts(CLR_DIM  "  0. 返回首页" CLR_RESET);
+        printf("请选择操作: ");
+        choice = -1;
+        int ret = scanf("%d", &choice);
+        if (ret == EOF) {
+            return;
+        }
+        if (ret != 1) {
             clear_input_buffer();
             continue;
         }
-        if (company == 0) {
+        if (choice == 0) {
             return;
-        }
-        if (company < COMPANY_SF || company > COMPANY_OTHER) {
+        } else if (choice == 1) {
+            handle_user_search_and_pickup(pq, 0);
+        } else if (choice == 2) {
+            handle_user_search_and_pickup(pq, 1);
+        } else if (choice == 3) {
+            handle_user_pickup_by_code(pq);
+        } else {
             puts("无效选项，请输入 1、2、3 或 0。");
-            continue;
         }
-
-        int mode;
-        do {
-            printf("\n" CLR_CYAN "--- 当前查询：%s ---" CLR_RESET "\n", company_name(company));
-            puts(CLR_BOLD "1." CLR_RESET " 按手机号查询   "
-                 CLR_BOLD "2." CLR_RESET " 按姓名查询   "
-                 CLR_DIM "0. 重选快递公司" CLR_RESET);
-            printf("请选择操作: ");
-            mode = -1;
-            if (scanf("%d", &mode) != 1) {
-                clear_input_buffer();
-                continue;
-            }
-            if (mode == 1) {
-                handle_user_search(pq, company, 0);
-            } else if (mode == 2) {
-                handle_user_search(pq, company, 1);
-            }
-        } while (mode != 0);
     }
 }
 
@@ -644,28 +999,33 @@ static void admin_page(PriorityQueue *pq) {
                CLR_YELLOW "大件 %d" CLR_RESET "  |  "
                CLR_GREEN "小件 %d" CLR_RESET "\n",
                pq->size, pq->urgent_count, pq->large_count, pq->small_count);
-        printf(CLR_DIM "货架：顺丰 3 架 / 京东 3 架 / 其他 16 架（%d 层 × %d 列）" CLR_RESET "\n\n",
-               MAX_LAYER, MAX_COL);
-        puts("  1. 快递入库              2. 优先出库");
-        puts("  3. 按取件码查询          4. 按货架筛选排序");
-        puts("  5. 货架占用视图          6. 手机号/姓名哈希查询");
-        puts("  7. 按功能分区查看        8. 保存数据");
-        puts(CLR_DIM "  0. 登出" CLR_RESET);
+        printf(CLR_DIM "货架：顺丰(1~%d架) / 京东(1~%d架) / 其他(1~%d架) · 1~4层小件限%d件 / 5~6层大件限%d件" CLR_RESET "\n\n",
+               MAX_SF_SHELVES, MAX_JD_SHELVES, MAX_OTHER_SHELVES, MAX_COL, MAX_LARGE_COL);
+        puts("  1. 智能快递入库          2. 优先调度出库");
+        puts("  3. 按取件码指定出库      4. 综合查询（取件码/手机号/姓名）");
+        puts("  5. 按货架筛选排序        6. 货架占用视图");
+        puts("  7. 按功能分区查看        8. 超期滞留件排查");
+        puts("  9. 保存数据              0. 登出");
         printf("请选择操作: ");
         choice = -1;
-        if (scanf("%d", &choice) != 1) {
+        int ret = scanf("%d", &choice);
+        if (ret == EOF) {
+            return;
+        }
+        if (ret != 1) {
             clear_input_buffer();
             continue;
         }
         switch (choice) {
             case 1: handle_add_package(pq); break;
             case 2: handle_pop_package(pq); break;
-            case 3: handle_find_package(pq); break;
-            case 4: handle_filter_area(pq); break;
-            case 5: handle_visualize_area(pq); break;
-            case 6: handle_admin_index_search(pq); break;
+            case 3: handle_admin_remove_by_code(pq); break;
+            case 4: handle_admin_search(pq); break;
+            case 5: handle_filter_area(pq); break;
+            case 6: handle_visualize_area(pq); break;
             case 7: handle_filter_zone(pq); break;
-            case 8:
+            case 8: handle_check_overdue(pq); break;
+            case 9:
                 puts(save_to_file(pq, DATA_FILE) ? "数据已保存。" : "保存失败。");
                 break;
             case 0: puts("管理员已登出。"); break;
@@ -705,10 +1065,14 @@ int main(void) {
         printf(CLR_DIM "当前待取：%d 件（加急 %d | 大件 %d | 小件 %d）" CLR_RESET "\n",
                pq.size, pq.urgent_count, pq.large_count, pq.small_count);
         puts(CLR_BOLD "1." CLR_RESET " 管理人员登录   "
-             CLR_BOLD "2." CLR_RESET " 普通用户查询   "
+             CLR_BOLD "2." CLR_RESET " 普通用户取件/查询   "
              CLR_DIM "0. 退出" CLR_RESET);
         printf("请选择操作: ");
-        if (scanf("%d", &choice) != 1) {
+        int ret = scanf("%d", &choice);
+        if (ret == EOF) {
+            return 0;
+        }
+        if (ret != 1) {
             clear_input_buffer();
             continue;
         }

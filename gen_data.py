@@ -6,9 +6,12 @@ TOTAL_COUNT = 250      # 总记录数 >= 200
 URGENT_COUNT = 65      # 加急专区件数 >= 50
 LARGE_COUNT = 55       # 大件区件数（默认放置底层 5~6 层，符合西邮驿站 1 最高/6 最低规则）
 USER_POOL_SIZE = 160   # 收件人账号池大小（< TOTAL_COUNT，确保产生“同手机号多件”和“重名”测试场景）
-MAX_OTHER_SHELVES = 16 # 其他快递 1 ~ 16 号货架（内部编号 7 ~ 22）
+MAX_SF_SHELVES = 3     # 顺丰独立货架 1 ~ 3 号
+MAX_JD_SHELVES = 3     # 京东独立货架 1 ~ 3 号
+MAX_OTHER_SHELVES = 16 # 其他快递独立货架 1 ~ 16 号
 MAX_LAYER = 6          # 1（最高层） ~ 6（最底层）
-MAX_COL = 8            # 1 ~ 8 列
+MAX_COL = 8            # 常规层(1~4层) 1 ~ 8 列
+MAX_LARGE_COL = 4      # 大件层(5~6层) 1 ~ 4 列（每层限 4 件）
 OUTPUT_FILE = "data.txt"
 
 # 功能分区常量（与 package.h 保持一致）
@@ -66,19 +69,22 @@ def main():
             zone = ZONE_SMALL
             layer = random.randint(1, 4)  # 小件区默认放置上中层 1~4 层
 
-        # 顺丰 3 架（内部 1~3）、京东 3 架（内部 4~6）、其他 16 架（内部 7~22）
+        # 顺丰 1~3 架、京东 1~3 架、其他 1~16 架（各公司货架号均独立从 1 开始）
         company = i % 3 + 1
-        shelf_limit = 3 if company in (1, 2) else MAX_OTHER_SHELVES
-        shelf = random.randint(1, shelf_limit)
-        area = shelf if company == 1 else (shelf + 3 if company == 2 else shelf + 6)
-        col = random.randint(1, MAX_COL)
+        shelf_limit = MAX_SF_SHELVES if company == 1 else (MAX_JD_SHELVES if company == 2 else MAX_OTHER_SHELVES)
+        area = random.randint(1, shelf_limit)
+        col = random.randint(1, MAX_LARGE_COL if layer >= 5 else MAX_COL)
 
-        # 生成真实驿站格式且全局唯一的取件码：货架-层数-两位编号（如 13-2-45）
-        # 使用内部全局货架号 area(1~22) + 层号 layer(1~6) + 同层递增编号(01~99)
-        key = (area, layer)
+        # 生成规范且全局唯一的取件码：顺丰 SF-架-层-号 / 京东 JD-架-层-号 / 其他 架-层-号
+        key = (company, area, layer)
         seq = layer_seq.get(key, 0) + 1
         layer_seq[key] = seq
-        code = f"{area}-{layer}-{seq:02d}"
+        if company == 1:
+            code = f"SF-{area}-{layer}-{seq:02d}"
+        elif company == 2:
+            code = f"JD-{area}-{layer}-{seq:02d}"
+        else:
+            code = f"{area}-{layer}-{seq:02d}"
         used_codes.add(code)
 
         # 生成 YYYYMMDDHHMM 格式的整型时间戳
