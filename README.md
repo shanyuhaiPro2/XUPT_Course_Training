@@ -55,3 +55,5 @@ gcc -std=c11 -Wall -Wextra -pedantic main.c heap.c -o station.exe
 # 运行程序
 .\station.exe
 ```
+
+- 可视化界面启动方式：双击 `启动可视化界面.cmd` 或运行 `python web_gui.py`
