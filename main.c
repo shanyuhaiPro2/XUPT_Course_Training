@@ -110,7 +110,7 @@ static int read_company_and_shelf(int *out_company, int *out_area) {
     int company = 0;
     int shelf = 0;
     for (;;) {
-        printf("快递公司 (1-顺丰[1~%d架], 2-京东[1~%d架], 3-其他[1~%d架]): ",
+        printf("快递公司 (1-顺丰[1~%d架], 2-京东[1~%d架], 3-其他[1~%d架], 0-返回): ",
                MAX_SF_SHELVES, MAX_JD_SHELVES, MAX_OTHER_SHELVES);
         int ret = scanf("%d", &company);
         if (ret == EOF) {
@@ -118,19 +118,24 @@ static int read_company_and_shelf(int *out_company, int *out_area) {
         }
         if (ret != 1) {
             clear_input_buffer();
-            puts("输入格式无效，请输入数字 1、2 或 3。");
+            puts("输入格式无效，请输入数字 0~3。");
             continue;
+        }
+        if (company == 0) {
+            return 0;
         }
         if (company >= COMPANY_SF && company <= COMPANY_OTHER) {
             break;
         }
-        puts("公司选项无效，请输入 1、2 或 3。");
+        puts("公司选项无效，请输入 0~3。");
     }
 
     int limit = company_shelf_limit(company);
-    printf("%s货架号 (1~%d): ", company_name(company), limit);
-    if (scanf("%d", &shelf) != 1 || shelf < 1 || shelf > limit) {
-        clear_input_buffer();
+    printf("%s货架号 (1~%d，输入 0 返回): ", company_name(company), limit);
+    if (scanf("%d", &shelf) != 1 || shelf == 0 || shelf < 1 || shelf > limit) {
+        if (shelf != 0) {
+            clear_input_buffer();
+        }
         return 0;
     }
     *out_company = company;
@@ -294,21 +299,33 @@ static void handle_add_package(PriorityQueue *pq) {
     int mode = 1;
     int pkg_type = 0;
 
-    printf("\n>>> 快递入库方式 (1-系统智能分配空位并生成取件码[推荐], 2-手动输入取件码): ");
-    if (scanf("%d", &mode) != 1 || (mode != 1 && mode != 2)) {
+    printf("\n>>> 快递入库方式 (1-系统智能分配空位并生成取件码[推荐], 2-手动输入取件码, 0-返回): ");
+    if (scanf("%d", &mode) != 1 || (mode != 0 && mode != 1 && mode != 2)) {
         clear_input_buffer();
-        puts("[错误] 请输入 1 或 2。");
+        puts("[错误] 请输入 0、1 或 2。");
+        return;
+    }
+    if (mode == 0) {
         return;
     }
 
-    printf("快递编号 (如 XY20261224001): ");
+    printf("快递编号 (如 XY20261224001，输入 0 取消入库): ");
     scanf("%23s", p.id);
+    if (strcmp(p.id, "0") == 0) {
+        return;
+    }
 
-    printf("收件人姓名 (无空格): ");
+    printf("收件人姓名 (无空格，输入 0 取消): ");
     scanf("%31s", p.recipient);
+    if (strcmp(p.recipient, "0") == 0) {
+        return;
+    }
 
-    printf("收件人手机号: ");
+    printf("收件人手机号 (输入 0 取消): ");
     scanf("%15s", p.phone);
+    if (strcmp(p.phone, "0") == 0) {
+        return;
+    }
 
     printf("到件时间 (YYYYMMDDHHMM, 如 202612241530): ");
     if (scanf("%lld", &p.arrival_time) != 1) {
@@ -416,8 +433,8 @@ static void handle_pop_package(PriorityQueue *pq) {
 static void handle_admin_remove_by_code(PriorityQueue *pq) {
     char code[16];
     Package out;
-    printf("\n请输入要核销/出库的取件码 (如 12-3-17): ");
-    if (scanf("%15s", code) != 1) {
+    printf("\n请输入要核销/出库的取件码 (如 SF-1-2-03，输入 0 返回): ");
+    if (scanf("%15s", code) != 1 || strcmp(code, "0") == 0) {
         return;
     }
     if (remove_by_code(pq, code, &out) == 1) {
@@ -433,10 +450,13 @@ static void handle_admin_remove_by_code(PriorityQueue *pq) {
 /* 功能 8：超期滞留件排查（筛选早于截止时间且尚未取走的包裹，按到件时间升序提醒催取） */
 static void handle_check_overdue(const PriorityQueue *pq) {
     long long deadline = 0;
-    printf("\n请输入滞留判定截止时间 (YYYYMMDDHHMM，例如 202612210000 表示早于该时间均视为滞留): ");
+    printf("\n请输入滞留判定截止时间 (YYYYMMDDHHMM，如 202612210000；输入 0 返回): ");
     if (scanf("%lld", &deadline) != 1) {
         clear_input_buffer();
         puts("[错误] 时间格式无效！");
+        return;
+    }
+    if (deadline == 0) {
         return;
     }
 
@@ -515,8 +535,10 @@ static void handle_admin_search(const PriorityQueue *pq) {
     if (mode == 1) {
         char code[16];
         Package out;
-        printf("请输入要查询的取件码 (如 SF-1-2-03 / JD-1-5-01 / 12-3-05): ");
-        scanf("%15s", code);
+        printf("请输入要查询的取件码 (如 SF-1-2-03 / JD-1-5-01 / 12-3-05，输入 0 返回): ");
+        if (scanf("%15s", code) != 1 || strcmp(code, "0") == 0) {
+            return;
+        }
         if (find_by_code(pq, code, &out) == 1) {
             printf("\n>>> 查询成功！（%s | %s）\n", company_name(out.company), zone_name(out.zone));
             print_package(&out);
@@ -529,8 +551,10 @@ static void handle_admin_search(const PriorityQueue *pq) {
     if (mode == 2 || mode == 3) {
         char key[32];
         Package result[MAX_SIZE];
-        printf(mode == 2 ? "请输入手机号: " : "请输入收件人姓名: ");
-        scanf("%31s", key);
+        printf(mode == 2 ? "请输入手机号 (输入 0 返回): " : "请输入收件人姓名 (输入 0 返回): ");
+        if (scanf("%31s", key) != 1 || strcmp(key, "0") == 0) {
+            return;
+        }
 
         int count = (mode == 2)
                         ? find_by_phone(pq, key, result, MAX_SIZE)
@@ -664,10 +688,13 @@ static void handle_visualize_area(const PriorityQueue *pq) {
 /* 功能 7：按货品功能分区（小件区/大件区/加急专区）批量筛选并排序展示 */
 static void handle_filter_zone(const PriorityQueue *pq) {
     int zone = 0;
-    printf("\n请选择功能分区 (1-小件区, 2-大件区, 3-加急专区): ");
-    if (scanf("%d", &zone) != 1 || zone < ZONE_SMALL || zone > ZONE_URGENT) {
+    printf("\n请选择功能分区 (1-小件区, 2-大件区, 3-加急专区, 0-返回): ");
+    if (scanf("%d", &zone) != 1 || (zone != 0 && (zone < ZONE_SMALL || zone > ZONE_URGENT))) {
         clear_input_buffer();
-        puts("[错误] 分区选项无效，请输入 1、2 或 3。");
+        puts("[错误] 分区选项无效，请输入 0~3。");
+        return;
+    }
+    if (zone == 0) {
         return;
     }
 
@@ -705,10 +732,14 @@ static int admin_login(void) {
     puts("\n=== 管理人员登录 ===");
     puts("演示账号：M1001 / admin2026（正式部署应改为独立账号文件和安全密码哈希）");
     for (int attempt = 0; attempt < 3; ++attempt) {
-        printf("工号：");
-        scanf("%23s", staff_id);
+        printf("工号（输入 0 返回首页）：");
+        if (scanf("%23s", staff_id) != 1 || strcmp(staff_id, "0") == 0) {
+            return 0;
+        }
         printf("密码：");
-        scanf("%31s", password);
+        if (scanf("%31s", password) != 1) {
+            return 0;
+        }
         if (strcmp(staff_id, "M1001") == 0 && strcmp(password, "admin2026") == 0) {
             puts("登录成功。");
             return 1;
@@ -799,8 +830,8 @@ static void handle_user_search_and_pickup(PriorityQueue *pq, int by_name) {
     char target_phone[16] = "";
     char target_name[32] = "";
 
-    printf(by_name ? "请输入收件人姓名：" : "请输入手机号：");
-    if (scanf("%31s", key) != 1) {
+    printf(by_name ? "请输入收件人姓名（输入 0 返回）：" : "请输入手机号（输入 0 返回）：");
+    if (scanf("%31s", key) != 1 || strcmp(key, "0") == 0) {
         return;
     }
 
@@ -826,8 +857,8 @@ static void handle_user_search_and_pickup(PriorityQueue *pq, int by_name) {
             Package by_phone[MAX_SIZE];
             int final_count = 0;
 
-            printf("\n" CLR_YELLOW "[提示] 发现多位名叫“%s”的收件人，请输入手机号确认身份：" CLR_RESET, key);
-            if (scanf("%15s", phone) != 1) {
+            printf("\n" CLR_YELLOW "[提示] 发现多位名叫“%s”的收件人，请输入手机号确认身份（输入 0 返回）：" CLR_RESET, key);
+            if (scanf("%15s", phone) != 1 || strcmp(phone, "0") == 0) {
                 return;
             }
             for (int i = 0; i < match_count; ++i) {
@@ -915,8 +946,8 @@ static void handle_user_pickup_by_code(PriorityQueue *pq) {
     char code[16];
     Package target;
 
-    printf("请输入取件码（如 SF-1-2-03 / JD-1-5-01 / 12-3-05）：");
-    if (scanf("%15s", code) != 1) {
+    printf("请输入取件码（如 SF-1-2-03 / JD-1-5-01 / 12-3-05，输入 0 返回）：");
+    if (scanf("%15s", code) != 1 || strcmp(code, "0") == 0) {
         return;
     }
     if (!find_by_code(pq, code, &target)) {

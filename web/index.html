@@ -1,0 +1,1520 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>西邮快递驿站智能调度系统</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --dark: #0f172a;
+      --navy: #1e293b;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --blue: #2563eb;
+      --blue-soft: #eff6ff;
+      --red: #dc2626;
+      --red-soft: #fef2f2;
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --green: #059669;
+      --green-soft: #ecfdf5;
+      --radius: 14px;
+      --shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Microsoft YaHei", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      min-height: 100vh;
+    }
+    .topbar {
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+      color: #fff;
+      padding: 18px 28px;
+      box-shadow: 0 6px 24px rgba(15, 23, 42, 0.16);
+      transition: background 0.3s;
+    }
+    .topbar.admin-mode {
+      background: linear-gradient(135deg, #111827 0%, #312e81 100%);
+    }
+    .topbar-inner {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+    .brand-tag {
+      font-family: Consolas, monospace;
+      font-size: 11.5px;
+      color: #93c5fd;
+      letter-spacing: 1px;
+      margin-bottom: 3px;
+    }
+    .brand h1 { font-size: 22px; font-weight: 700; }
+    .brand p { font-size: 12.5px; color: #cbd5e1; margin-top: 2px; }
+    .top-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+    .btn {
+      border: none;
+      border-radius: 10px;
+      padding: 9px 16px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: inherit;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary { background: var(--blue); color: #fff; }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-danger { background: var(--red); color: #fff; }
+    .btn-danger:hover { background: #b91c1c; }
+    .btn-success { background: var(--green); color: #fff; }
+    .btn-success:hover { background: #047857; }
+    .btn-amber { background: var(--amber); color: #fff; }
+    .btn-amber:hover { background: #b45309; }
+    .btn-ghost { background: rgba(255,255,255,0.13); color: #fff; border: 1px solid rgba(255,255,255,0.22); }
+    .btn-ghost:hover { background: rgba(255,255,255,0.22); }
+    .btn-outline { background: #fff; color: var(--navy); border: 1px solid var(--border); }
+    .btn-outline:hover { background: var(--surface-2); border-color: #cbd5e1; }
+    .btn-sm { padding: 5px 11px; font-size: 12.5px; border-radius: 8px; }
+
+    .container { max-width: 1320px; margin: 22px auto 48px; padding: 0 20px; }
+    .hidden { display: none !important; }
+
+    /* User Hero Banner */
+    .user-hero {
+      background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%);
+      border: 1.5px solid #bfdbfe;
+      border-radius: var(--radius);
+      padding: 20px 24px;
+      margin-bottom: 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .user-hero h2 { font-size: 19px; color: var(--dark); margin-bottom: 4px; }
+    .user-hero p { font-size: 13.5px; color: var(--muted); }
+
+    /* KPI Cards (Admin Only) */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .kpi-card {
+      background: var(--surface);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      box-shadow: var(--shadow);
+      border-top: 4px solid var(--blue);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .kpi-card.urgent { border-top-color: var(--red); }
+    .kpi-card.large { border-top-color: var(--amber); }
+    .kpi-card.small { border-top-color: var(--green); }
+    .kpi-label { font-size: 13px; color: var(--muted); font-weight: 600; }
+    .kpi-value { font-family: Consolas, monospace; font-size: 30px; font-weight: 700; margin-top: 3px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .kpi-badge {
+      width: 42px; height: 42px; border-radius: 12px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 19px; font-weight: 700;
+    }
+
+    /* Admin Tabs */
+    .nav-tabs {
+      display: flex;
+      gap: 8px;
+      background: var(--surface);
+      padding: 8px;
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      flex: 1;
+      min-width: 145px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s;
+      font-family: inherit;
+    }
+    .tab-btn:hover { background: var(--surface-2); color: var(--dark); }
+    .tab-btn.active { background: var(--dark); color: #fff; box-shadow: 0 4px 12px rgba(15,23,42,0.2); }
+
+    .panel { display: none; }
+    .panel.active { display: block; animation: fadeIn 0.2s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+    .card {
+      background: var(--surface);
+      border-radius: var(--radius);
+      padding: 22px;
+      box-shadow: var(--shadow);
+      margin-bottom: 18px;
+    }
+    .card-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--dark);
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .grid-2 { display: grid; grid-template-columns: 1.18fr 1fr; gap: 18px; }
+    .grid-shelf { display: grid; grid-template-columns: 1.6fr 1fr; gap: 18px; }
+
+    .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+    input, select {
+      padding: 9px 12px;
+      border: 1.5px solid var(--border);
+      border-radius: 9px;
+      font-size: 14px;
+      font-family: inherit;
+      color: var(--text);
+      background: #fff;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--blue); }
+
+    .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .pill-urgent { background: var(--red-soft); color: var(--red); border: 1px solid #fecaca; }
+    .pill-large { background: var(--amber-soft); color: var(--amber); border: 1px solid #fde68a; }
+    .pill-small { background: var(--green-soft); color: var(--green); border: 1px solid #a7f3d0; }
+    .pill-company { background: var(--blue-soft); color: var(--blue); }
+    .code-tag {
+      font-family: Consolas, monospace;
+      font-weight: 700;
+      font-size: 13.5px;
+      background: #0f172a;
+      color: #38bdf8;
+      padding: 3px 9px;
+      border-radius: 7px;
+      display: inline-block;
+    }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th {
+      text-align: left;
+      padding: 10px 11px;
+      background: var(--surface-2);
+      color: var(--muted);
+      font-weight: 700;
+      border-bottom: 2px solid var(--border);
+      white-space: nowrap;
+    }
+    td { padding: 10px 11px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr:hover td { background: #f8fafc; }
+
+    /* Shelf Matrix */
+    .company-pills { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .shelf-nums { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+    .shelf-num-btn {
+      min-width: 44px; padding: 6px 10px;
+      border: 1.5px solid var(--border); border-radius: 8px;
+      background: #fff; font-weight: 600; font-size: 13px; cursor: pointer;
+    }
+    .shelf-num-btn.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+    .shelf-frame { background: #f8fafc; border: 2px solid #cbd5e1; border-radius: 12px; padding: 14px; }
+    .shelf-layer { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .shelf-layer:last-child { margin-bottom: 0; }
+    .layer-label { font-size: 12.5px; font-weight: 700; color: var(--navy); line-height: 1.3; }
+    .layer-label small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
+    .slot-row { display: grid; grid-template-columns: repeat(8, 1fr); gap: 7px; }
+    .slot-row.large-row { grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .slot {
+      height: 54px; border-radius: 9px; border: 1.5px dashed #cbd5e1; background: #fff;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      font-size: 11.5px; color: #94a3b8; cursor: default; transition: all 0.15s; padding: 4px; text-align: center;
+    }
+    .slot.occupied { border-style: solid; cursor: pointer; color: var(--dark); font-weight: 600; }
+    .slot.occupied:hover { transform: translateY(-2px); box-shadow: 0 4px 10px rgba(0,0,0,0.08); }
+    .slot.zone-1 { background: var(--green-soft); border-color: #34d399; color: #065f46; }
+    .slot.zone-2 { background: var(--amber-soft); border-color: #fbbf24; color: #92400e; }
+    .slot.zone-3 { background: var(--red-soft); border-color: #f87171; color: #991b1b; }
+    .slot.selected { outline: 3px solid var(--blue); outline-offset: 1px; }
+    .slot .slot-code { font-family: Consolas, monospace; font-size: 11px; font-weight: 700; }
+    .slot .slot-name { font-size: 11px; opacity: 0.9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+
+    .heap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+    .heap-node { border: 1.5px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--surface-2); }
+    .heap-node.root { border-color: var(--red); background: var(--red-soft); }
+
+    /* Mini Algorithm Sandbox */
+    .sandbox-grid { display: grid; grid-template-columns: 1fr 1.25fr; gap: 16px; margin-top: 12px; }
+    .sb-panel { background: var(--surface-2); border: 1.5px solid var(--border); border-radius: 12px; padding: 14px; }
+    .sb-title { font-size: 13.5px; font-weight: 700; color: var(--navy); margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+    .sb-item {
+      border: 1.5px solid var(--border); border-radius: 9px; padding: 8px 10px; margin-bottom: 7px;
+      background: #fff; font-size: 12.5px; transition: all 0.25s;
+    }
+    .sb-item.hl-blue { border-color: var(--blue); background: var(--blue-soft); box-shadow: 0 0 0 3px rgba(37,99,235,0.14); }
+    .sb-item.hl-green { border-color: var(--green); background: var(--green-soft); box-shadow: 0 0 0 3px rgba(5,150,105,0.14); }
+    .sb-item.hl-amber { border-color: var(--amber); background: var(--amber-soft); box-shadow: 0 0 0 3px rgba(217,119,6,0.14); }
+    .sb-item.hl-red { border-color: var(--red); background: var(--red-soft); box-shadow: 0 0 0 3px rgba(220,38,38,0.14); }
+    .sb-item.dim { opacity: 0.48; }
+    .bucket-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+    .bucket-head {
+      min-width: 96px; padding: 5px 9px; border-radius: 8px; font-family: Consolas, monospace; font-size: 12px; font-weight: 700;
+      background: #e2e8f0; color: var(--dark); text-align: center; border: 1.5px solid #cbd5e1;
+    }
+    .bucket-head.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+    .node-chip {
+      padding: 5px 9px; border-radius: 8px; border: 1.5px solid #93c5fd; background: #fff;
+      font-family: Consolas, monospace; font-size: 11.5px; line-height: 1.35;
+    }
+    .node-chip.hl-green { border-color: var(--green); background: var(--green-soft); font-weight: 700; }
+    .node-chip.hl-amber { border-color: var(--amber); background: var(--amber-soft); font-weight: 700; }
+    .node-chip.hl-red { border-color: var(--red); background: var(--red-soft); font-weight: 700; }
+    .stack-strip { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .stack-slot {
+      padding: 4px 10px; border-radius: 7px; font-family: Consolas, monospace; font-size: 12px; font-weight: 700;
+      background: #e2e8f0; color: var(--navy); border: 1.5px solid #cbd5e1;
+    }
+    .stack-slot.top { background: var(--amber); color: #fff; border-color: var(--amber); }
+    .step-banner {
+      background: #0f172a; color: #f8fafc; border-radius: 11px; padding: 13px 16px;
+      margin-top: 12px; font-size: 13.5px; line-height: 1.7; border-left: 5px solid #38bdf8;
+    }
+    .step-banner code { color: #38bdf8; font-family: Consolas, monospace; background: rgba(255,255,255,0.08); padding: 1px 6px; border-radius: 5px; }
+    @media (max-width: 960px) { .sandbox-grid { grid-template-columns: 1fr; } }
+
+    .callout { background: var(--blue-soft); border-left: 4px solid var(--blue); padding: 12px 15px; border-radius: 8px; font-size: 13.5px; margin-top: 12px; }
+    .callout.warn { background: var(--amber-soft); border-left-color: var(--amber); }
+    .callout.success { background: var(--green-soft); border-left-color: var(--green); }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
+      display: flex; align-items: center; justify-content: center; z-index: 1000;
+    }
+    .modal-box {
+      background: #fff; border-radius: 16px; padding: 26px; width: 92%; max-width: 400px;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.3);
+    }
+    .modal-box h3 { font-size: 18px; color: var(--dark); margin-bottom: 6px; }
+    .modal-box p { font-size: 12.5px; color: var(--muted); margin-bottom: 16px; }
+
+    .toast {
+      position: fixed; right: 24px; bottom: 24px; background: var(--dark); color: #fff;
+      padding: 13px 18px; border-radius: 12px; box-shadow: 0 10px 30px rgba(15,23,42,0.28);
+      font-size: 13.5px; max-width: 420px; z-index: 1100; display: none; border-left: 4px solid var(--blue);
+    }
+    .toast.show { display: block; animation: fadeIn 0.2s ease; }
+    .toast.success { border-left-color: #10b981; }
+    .toast.error { border-left-color: #ef4444; }
+    .toast.warn { border-left-color: #f59e0b; }
+
+    @media (max-width: 960px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .grid-2, .grid-shelf { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Top Bar -->
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-tag" id="brand-tag">XUPT EXPRESS STATION · SELF-SERVICE PICKUP</div>
+        <h1 id="brand-title">西邮快递驿站 · 自助取件中心</h1>
+        <p id="brand-sub">顺丰(1~3架) · 京东(1~3架) · 其他(1~16架) · 输入手机号/姓名/取件码快速取件</p>
+      </div>
+      <div class="top-actions" id="user-top-actions">
+        <button class="btn btn-ghost" onclick="openLoginModal()">🔐 管理员登录</button>
+      </div>
+      <div class="top-actions hidden" id="admin-top-actions">
+        <span class="pill" style="background:rgba(255,255,255,0.16);color:#e0e7ff;">工号 M1001 · 已登录</span>
+        <button class="btn btn-ghost" onclick="reloadData()">🔄 同步 data.txt</button>
+        <button class="btn btn-ghost" onclick="resetDemoData()">⚡ 重置测试数据</button>
+        <button class="btn btn-amber" onclick="adminLogout()">🚪 退出管理端</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== 1. 普通用户自助端（默认界面，严控权限） ==================== -->
+    <div id="user-portal">
+      <div class="user-hero">
+        <div>
+          <h2>欢迎来到西邮西区快递驿站 👋</h2>
+          <p>支持跨快递公司一次查全待取包裹、智能规划拿取顺序（大件放最后拿更省力），也可凭取件码帮室友代取。</p>
+        </div>
+        <div style="font-size:12.5px;color:var(--muted);">
+          <div>🔒 隐私保护已开启（手机号脱敏显示）</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">
+            <span>1. 查我的全部待取快递</span>
+            <span class="pill pill-company">跨顺丰 / 京东 / 其他一次查全</span>
+          </div>
+          <div class="form-row">
+            <select id="user-search-mode" style="width:190px;">
+              <option value="phone">按手机号查询（一次查全）</option>
+              <option value="name">按姓名查询（重名核验手机）</option>
+            </select>
+            <input id="user-search-input" type="text" placeholder="输入手机号如 13810000000 或姓名" style="flex:1;min-width:190px;" onkeydown="if(event.key==='Enter')userSearch()" />
+            <button class="btn btn-primary" onclick="userSearch()">🔍 查询</button>
+          </div>
+          <div id="user-disambiguate" style="display:none;" class="callout warn">
+            <div style="font-weight:700;margin-bottom:8px;">⚠️ 检测到多位重名收件人，请输入完整手机号确认身份：</div>
+            <div class="form-row" style="margin-bottom:0;">
+              <input id="user-disambiguate-phone" type="text" placeholder="输入本人完整手机号" style="flex:1;" onkeydown="if(event.key==='Enter')confirmDisambiguate()" />
+              <button class="btn btn-amber btn-sm" onclick="confirmDisambiguate()">确认身份</button>
+            </div>
+          </div>
+          <div id="user-route-tip"></div>
+          <div id="user-result-area" style="margin-top:14px;">
+            <p style="color:var(--muted);font-size:13.5px;">提示：试试输入 <code>13810000043</code> 或 <code>13810000000</code> 体验一次查全与智能取件路线规划。</p>
+          </div>
+        </div>
+
+        <div>
+          <div class="card">
+            <div class="card-title">
+              <span>2. 凭取件码直接取件（自取 / 帮室友代取）</span>
+              <span class="pill pill-small">自动防漏拿提醒</span>
+            </div>
+            <div class="form-row">
+              <input id="direct-code-input" type="text" placeholder="如 SF-2-1-01 / JD-1-5-01 / 7-5-01" style="flex:1;" onkeydown="if(event.key==='Enter')lookupDirectCode()" />
+              <button class="btn btn-primary" onclick="lookupDirectCode()">🔎 核对包裹</button>
+            </div>
+            <div id="direct-code-preview"></div>
+            <div id="direct-pickup-reminder"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>🧾 本次取件电子凭证</span>
+              <span class="pill pill-company" id="receipt-count">已取 0 件</span>
+            </div>
+            <div id="user-receipt-list">
+              <p style="color:var(--muted);font-size:13px;">取件成功后会自动生成电子凭证，方便核对或截图发给室友。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 2. 管理员运营后台（仅登录后可见） ==================== -->
+    <div id="admin-portal" class="hidden">
+      <!-- KPI Strip -->
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div>
+            <div class="kpi-label">全站待取总数</div>
+            <div class="kpi-value" id="kpi-total">-</div>
+            <div class="kpi-sub">库存容量上限 1000 件</div>
+          </div>
+          <div class="kpi-badge" style="background:var(--blue-soft);color:var(--blue);">📦</div>
+        </div>
+        <div class="kpi-card urgent">
+          <div>
+            <div class="kpi-label">加急专区（优先出库）</div>
+            <div class="kpi-value" style="color:var(--red);" id="kpi-urgent">-</div>
+            <div class="kpi-sub">优先落位 2~3 层</div>
+          </div>
+          <div class="kpi-badge" style="background:var(--red-soft);color:var(--red);">★</div>
+        </div>
+        <div class="kpi-card large">
+          <div>
+            <div class="kpi-label">大件区（底层限 4 件/层）</div>
+            <div class="kpi-value" style="color:var(--amber);" id="kpi-large">-</div>
+            <div class="kpi-sub">5~6 层宽格位</div>
+          </div>
+          <div class="kpi-badge" style="background:var(--amber-soft);color:var(--amber);">◆</div>
+        </div>
+        <div class="kpi-card small">
+          <div>
+            <div class="kpi-label">小件区（1~4 层限 8 件/层）</div>
+            <div class="kpi-value" style="color:var(--green);" id="kpi-small">-</div>
+            <div class="kpi-sub">常规高密度格位</div>
+          </div>
+          <div class="kpi-badge" style="background:var(--green-soft);color:var(--green);">■</div>
+        </div>
+      </section>
+
+      <!-- Admin Tabs -->
+      <nav class="nav-tabs">
+        <button class="tab-btn active" onclick="switchAdminTab('shelf', this)">🗄️ 货架全景视图</button>
+        <button class="tab-btn" onclick="switchAdminTab('dispatch', this)">🛠️ 智能入库与优先调度</button>
+        <button class="tab-btn" onclick="switchAdminTab('search', this)">🔍 综合查询与加急升级</button>
+        <button class="tab-btn" onclick="switchAdminTab('overdue', this)">⏰ 滞留排查与分区总览</button>
+        <button class="tab-btn" onclick="switchAdminTab('algo', this)">🧠 算法透视与操作日志</button>
+      </nav>
+
+      <!-- Admin Tab 1: Shelf Matrix -->
+      <section id="atab-shelf" class="panel active">
+        <div class="grid-shelf">
+          <div class="card">
+            <div class="card-title">
+              <span id="shelf-title">顺丰 1 号架占用视图</span>
+              <div style="display:flex;gap:6px;">
+                <span class="pill pill-small">■ 小件</span>
+                <span class="pill pill-large">◆ 大件(宽格)</span>
+                <span class="pill pill-urgent">★ 加急</span>
+              </div>
+            </div>
+            <div class="company-pills">
+              <button class="btn btn-sm btn-primary" id="comp-btn-1" onclick="selectCompany(1)">顺丰 (1~3架)</button>
+              <button class="btn btn-sm btn-outline" id="comp-btn-2" onclick="selectCompany(2)">京东 (1~3架)</button>
+              <button class="btn btn-sm btn-outline" id="comp-btn-3" onclick="selectCompany(3)">其他 (1~16架)</button>
+            </div>
+            <div class="shelf-nums" id="shelf-num-bar"></div>
+            <div class="shelf-frame" id="shelf-grid-container"></div>
+            <div id="shelf-footer-stats" style="margin-top:12px;font-size:13px;color:var(--muted);"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">格位包裹详情与快捷操作</div>
+            <div id="slot-detail-box">
+              <p style="color:var(--muted);font-size:13.5px;">点击左侧任意有色格位，可查看完整信息、<strong>一键升级加急</strong>或<strong>核销出库</strong>。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Admin Tab 2: Smart Add & Pop -->
+      <section id="atab-dispatch" class="panel">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">
+              <span>智能快递入库（先定类型 → 自动分配空位 + 生成取件码）</span>
+              <span class="pill pill-company">auto_assign_slot()</span>
+            </div>
+            <div class="form-grid">
+              <div class="field"><label>收件人姓名 *</label><input id="add-name" type="text" placeholder="如 张思远" /></div>
+              <div class="field"><label>收件人手机号 *</label><input id="add-phone" type="text" placeholder="如 13900001234" /></div>
+              <div class="field">
+                <label>快递公司 *</label>
+                <select id="add-company">
+                  <option value="1">顺丰（1~3 架 · SF-前缀）</option>
+                  <option value="2">京东（1~3 架 · JD-前缀）</option>
+                  <option value="3">其他（1~16 架 · 数字前缀）</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>包裹类型 *</label>
+                <select id="add-type">
+                  <option value="1">普通小件（1~4 层 · 每层限 8 件）</option>
+                  <option value="2">大件重物（5~6 层 · 每层限 4 件）</option>
+                  <option value="3">加急专区（优先 2~3 层 · 优先出库）</option>
+                </select>
+              </div>
+              <div class="field"><label>快递编号（留空自动生成）</label><input id="add-id" type="text" placeholder="留空自动生成 XY..." /></div>
+              <div class="field"><label>到件时间（留空用当前时间）</label><input id="add-time" type="text" placeholder="YYYYMMDDHHMM" /></div>
+            </div>
+            <div style="margin-top:16px;">
+              <button class="btn btn-success" onclick="submitSmartAdd()">✨ 智能分配空位并入库</button>
+            </div>
+            <div id="add-result-box"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>优先调度出库（二叉堆堆顶 pop）</span>
+              <span class="pill pill-urgent">加急优先 + 早到优先</span>
+            </div>
+            <div id="top-heap-card"></div>
+            <div style="margin-top:14px;">
+              <button class="btn btn-danger" onclick="popTopPackage()">🚀 立即调度出库（Pop 堆顶）</button>
+            </div>
+            <div id="pop-history-box" style="margin-top:14px;"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Admin Tab 3: Unified Search + Urgent Upgrade -->
+      <section id="atab-search" class="panel">
+        <div class="card">
+          <div class="card-title">
+            <span>管理员综合查询（取件码 / 手机号 / 姓名三合一）</span>
+            <span class="pill pill-urgent">支持现场升级加急 & 人工核销</span>
+          </div>
+          <div class="form-row">
+            <select id="admin-search-mode" style="width:170px;">
+              <option value="code">1. 按取件码查询</option>
+              <option value="phone">2. 按手机号（哈希）</option>
+              <option value="name">3. 按姓名（哈希）</option>
+            </select>
+            <input id="admin-search-input" type="text" placeholder="输入取件码 / 完整手机号 / 收件人姓名" style="flex:1;min-width:220px;" onkeydown="if(event.key==='Enter')adminSearch()" />
+            <button class="btn btn-primary" onclick="adminSearch()">🔍 检索</button>
+          </div>
+          <div id="admin-search-result" class="table-wrap">
+            <p style="color:var(--muted);font-size:13.5px;">支持按取件码精确查找或通过双哈希索引检索全部关联包裹，并可在结果行直接执行「⚡ 升级加急」或「核销出库」。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Admin Tab 4: Overdue & Zone -->
+      <section id="atab-overdue" class="panel">
+        <div class="card">
+          <div class="card-title">
+            <span>超期滞留件排查（按到件时间从早到晚）</span>
+            <span class="pill pill-urgent">清架催取</span>
+          </div>
+          <div class="form-row">
+            <label style="font-size:13px;font-weight:600;color:var(--muted);">截止时间：</label>
+            <input id="overdue-input" type="text" value="202612191500" style="width:170px;" />
+            <button class="btn btn-danger" onclick="checkOverdue()">⏰ 立即排查</button>
+            <button class="btn btn-outline btn-sm" onclick="document.getElementById('overdue-input').value='202612200000';checkOverdue()">早于 12-20 00:00</button>
+            <button class="btn btn-outline btn-sm" onclick="document.getElementById('overdue-input').value='202612210000';checkOverdue()">早于 12-21 00:00</button>
+          </div>
+          <div id="overdue-result" class="table-wrap"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>按功能分区全览</span>
+            <div style="display:flex;gap:8px;">
+              <button class="btn btn-sm btn-outline" onclick="loadZoneList(3)">★ 加急专区</button>
+              <button class="btn btn-sm btn-outline" onclick="loadZoneList(2)">◆ 大件区</button>
+              <button class="btn btn-sm btn-outline" onclick="loadZoneList(1)">■ 小件区</button>
+            </div>
+          </div>
+          <div id="zone-result" class="table-wrap">
+            <p style="color:var(--muted);font-size:13.5px;">点击上方分区按钮按 (公司, 货架, 层号, 列号) 升序查看该分区全部待取件。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Admin Tab 5: Algo Visualizer + Interactive Sandbox + Audit Log -->
+      <section id="atab-algo" class="panel">
+        <!-- Interactive Mini Sandbox -->
+        <div class="card" style="border: 2px solid #bfdbfe;">
+          <div class="card-title">
+            <span>🎓 微型算法步进实验室（5 个桶 · 8 个节点池 · 一步步看懂入库 / 出库 / 哈希碰撞）</span>
+            <span class="pill pill-company">独立沙盒 · 不影响真实 data.txt</span>
+          </div>
+          <p style="font-size:13px;color:var(--muted);margin-bottom:12px;">
+            把真实的 257 桶 / 1000 节点浓缩成 <strong>5 个桶（0~4）+ 8 个静态节点（nodes[0..7]）</strong>，点下面任意一个场景，再点 <strong>「▶ 下一步」</strong> 就能亲眼看到堆数组、双向链表、空闲栈怎么一步步联动！
+          </p>
+          <div class="form-row" style="margin-bottom:8px;">
+            <button class="btn btn-success btn-sm" onclick="sbStartDemo('push')">🎬 演示 1：入库（新加急件上浮 + 哈希头插 + 联动回写）</button>
+            <button class="btn btn-danger btn-sm" onclick="sbStartDemo('pop')">🎬 演示 2：优先出库（摘除双向链表 + 回收空闲栈 + 堆下沉）</button>
+            <button class="btn btn-primary btn-sm" onclick="sbStartDemo('find')">🎬 演示 3：哈希查找 + strcmp 过滤碰撞</button>
+            <button class="btn btn-outline btn-sm" onclick="sbReset()">🔄 重置沙盒</button>
+          </div>
+          <div class="form-row" style="margin-bottom:4px;">
+            <button class="btn btn-amber btn-sm" id="sb-prev-btn" onclick="sbStep(-1)" disabled>◀ 上一步</button>
+            <button class="btn btn-primary btn-sm" id="sb-next-btn" onclick="sbStep(1)" disabled>▶ 下一步</button>
+            <span id="sb-progress" style="font-size:13px;font-weight:700;color:var(--navy);margin-left:6px;">请选择上方一个演示场景开始</span>
+          </div>
+
+          <div class="step-banner" id="sb-explain">
+            💡 <strong>初始状态说明：</strong>沙盒里预放了 3 件快递。注意看右边 <code>head[2]</code> 桶里故意挂了 <strong>2 个节点（形成双向链表）</strong>：既有 <code>李轩(1380002)</code>，又有同桶碰撞的 <code>王芳(1380007)</code>；空闲栈 <code>free_stack</code> 里还剩 <code>[7, 6, 5, 4, 3]</code> 五个空槽位等待 O(1) 分配！
+          </div>
+
+          <div class="sandbox-grid">
+            <!-- Left: PriorityQueue data[] + phone_node[] -->
+            <div class="sb-panel">
+              <div class="sb-title">
+                <span>① PriorityQueue 堆数组 & 反向指针</span>
+                <span style="font-size:11.5px;color:var(--muted);">data[i] ↔ phone_node[i]</span>
+              </div>
+              <div id="sb-heap-view"></div>
+            </div>
+
+            <!-- Right: HashIndex head[0..4] + nodes[] + free_stack[] -->
+            <div class="sb-panel">
+              <div class="sb-title">
+                <span>② HashIndex 桶头数组 & 同桶双向链表</span>
+                <span style="font-size:11.5px;color:var(--muted);">head[0..4] → nodes[k]</span>
+              </div>
+              <div id="sb-buckets-view"></div>
+
+              <div class="sb-title" style="margin-top:14px;">
+                <span>③ 空闲节点栈 free_stack[]（O(1) 借/还节点）</span>
+                <span id="sb-freetop-label" style="font-family:Consolas,monospace;font-size:12px;color:var(--amber);">free_top = 5</span>
+              </div>
+              <div class="stack-strip" id="sb-stack-view"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>真实库统计：静态双哈希索引运行态（HASH_BUCKETS = 257）</span>
+            <span class="pill pill-company">平均 O(1 + r) · 无 malloc</span>
+          </div>
+          <div class="kpi-grid" style="margin-bottom:0;" id="hash-stats-grid"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">
+              <span>数组二叉堆堆顶前 15 个节点（data[0..14]）</span>
+              <span class="pill pill-urgent">堆顶优先级最高</span>
+            </div>
+            <div class="heap-grid" id="heap-preview-grid"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>📋 实时操作审计日志（Audit Log）</span>
+              <span class="pill pill-company">追踪每次入库/出库/加急</span>
+            </div>
+            <div id="audit-log-box" class="table-wrap"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Admin Login Modal -->
+  <div id="login-modal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <h3>🔐 管理员身份认证</h3>
+      <p>管理端包含全站库存、完整手机号、货架调度与算法后台，仅限驿站工作人员登录（演示账号：<code>M1001</code> / <code>admin2026</code>）。</p>
+      <div class="field" style="margin-bottom:12px;">
+        <label>管理员工号</label>
+        <input id="login-id" type="text" value="M1001" placeholder="请输入工号" />
+      </div>
+      <div class="field" style="margin-bottom:18px;">
+        <label>登录密码</label>
+        <input id="login-pass" type="password" value="admin2026" placeholder="请输入密码" onkeydown="if(event.key==='Enter')submitAdminLogin()" />
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;">
+        <button class="btn btn-outline" onclick="closeLoginModal()">取消</button>
+        <button class="btn btn-primary" onclick="submitAdminLogin()">登录管理后台</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const COMP_NAME = { 1: "顺丰", 2: "京东", 3: "其他" };
+    const ZONE_NAME = { 1: "小件区", 2: "大件区", 3: "加急专区" };
+    const ZONE_PILL = { 1: "pill-small", 2: "pill-large", 3: "pill-urgent" };
+
+    let adminToken = sessionStorage.getItem("xupt_admin_token") || "";
+    let curCompany = 1;
+    let curShelf = 1;
+    let currentUserPhone = null;
+    let userReceipts = [];
+
+    function fmtTime(t) {
+      const s = String(t);
+      if (s.length !== 12) return s;
+      return `${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)} ${s.slice(8,10)}:${s.slice(10,12)}`;
+    }
+
+    function showToast(msg, type = "success") {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = `toast show ${type}`;
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => el.classList.remove("show"), 3600);
+    }
+
+    async function api(url, opts = {}) {
+      const headers = Object.assign({}, opts.headers || {});
+      if (adminToken) headers["X-Admin-Token"] = adminToken;
+      const res = await fetch(url, Object.assign({}, opts, { headers }));
+      const data = await res.json();
+      if (res.status === 401 && adminToken) {
+        adminToken = "";
+        sessionStorage.removeItem("xupt_admin_token");
+        applyRoleView(false);
+        showToast("管理员会话已失效，请重新登录。", "warn");
+      }
+      return data;
+    }
+
+    // ---------- Role Switching & Auth ----------
+    function applyRoleView(isAdmin) {
+      const topbar = document.getElementById("topbar");
+      document.getElementById("user-portal").classList.toggle("hidden", isAdmin);
+      document.getElementById("admin-portal").classList.toggle("hidden", !isAdmin);
+      document.getElementById("user-top-actions").classList.toggle("hidden", isAdmin);
+      document.getElementById("admin-top-actions").classList.toggle("hidden", !isAdmin);
+      topbar.classList.toggle("admin-mode", isAdmin);
+
+      if (isAdmin) {
+        document.getElementById("brand-tag").textContent = "XUPT EXPRESS STATION · ADMIN OPERATIONS CONSOLE";
+        document.getElementById("brand-title").textContent = "西邮快递驿站 · 管理员运营调度后台";
+        document.getElementById("brand-sub").textContent = "全站库存态势 · 货架全景视图 · 智能入库 · 优先调度 · 滞留排查 · 算法透视";
+        refreshAdminSummary();
+        renderShelf();
+      } else {
+        document.getElementById("brand-tag").textContent = "XUPT EXPRESS STATION · SELF-SERVICE PICKUP";
+        document.getElementById("brand-title").textContent = "西邮快递驿站 · 自助取件中心";
+        document.getElementById("brand-sub").textContent = "顺丰(1~3架) · 京东(1~3架) · 其他(1~16架) · 输入手机号/姓名/取件码快速取件";
+      }
+    }
+
+    function openLoginModal() {
+      document.getElementById("login-modal").classList.remove("hidden");
+      document.getElementById("login-pass").focus();
+    }
+    function closeLoginModal() {
+      document.getElementById("login-modal").classList.add("hidden");
+    }
+
+    async function submitAdminLogin() {
+      const staff_id = document.getElementById("login-id").value.trim();
+      const password = document.getElementById("login-pass").value.trim();
+      const res = await api("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ staff_id, password })
+      });
+      if (!res.ok) return showToast(res.error, "error");
+      adminToken = res.token;
+      sessionStorage.setItem("xupt_admin_token", adminToken);
+      closeLoginModal();
+      applyRoleView(true);
+      showToast("管理员登录成功，欢迎进入调度后台！", "success");
+    }
+
+    async function adminLogout() {
+      await api("/api/admin/logout", { method: "POST" });
+      adminToken = "";
+      sessionStorage.removeItem("xupt_admin_token");
+      applyRoleView(false);
+      showToast("已安全退出管理端，返回普通用户自助取件模式。", "success");
+    }
+
+    function switchAdminTab(id, btn) {
+      document.querySelectorAll("#admin-portal .panel").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll("#admin-portal .tab-btn").forEach(b => b.classList.remove("active"));
+      document.getElementById("atab-" + id).classList.add("active");
+      btn.classList.add("active");
+      if (id === "shelf") renderShelf();
+      if (id === "dispatch" || id === "algo") refreshAdminSummary();
+    }
+
+    // ==================== USER PORTAL LOGIC ====================
+    function addReceipt(pkg) {
+      const now = new Date();
+      const t = now.toTimeString().slice(0, 8);
+      userReceipts.unshift({ time: t, pkg });
+      document.getElementById("receipt-count").textContent = `已取 ${userReceipts.length} 件`;
+      const html = userReceipts.map(r => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid var(--border);font-size:13px;">
+          <div>
+            <span class="code-tag" style="font-size:12px;">${r.pkg.pickup_code}</span>
+            <strong style="margin-left:6px;">${r.pkg.recipient}</strong>
+            <span style="color:var(--muted);margin-left:6px;">${COMP_NAME[r.pkg.company]}${r.pkg.area}架</span>
+          </div>
+          <span style="font-family:Consolas,monospace;color:var(--green);font-weight:700;">✓ ${r.time}</span>
+        </div>
+      `).join("");
+      document.getElementById("user-receipt-list").innerHTML = html;
+    }
+
+    async function userSearch() {
+      const mode = document.getElementById("user-search-mode").value;
+      const val = document.getElementById("user-search-input").value.trim();
+      document.getElementById("user-disambiguate").style.display = "none";
+      document.getElementById("user-route-tip").innerHTML = "";
+      if (!val) return showToast("请输入手机号或姓名！", "warn");
+      const url = mode === "phone"
+        ? `/api/user/query?phone=${encodeURIComponent(val)}`
+        : `/api/user/query?name=${encodeURIComponent(val)}`;
+      const data = await api(url);
+      if (data.count === 0) {
+        currentUserPhone = null;
+        document.getElementById("user-result-area").innerHTML = `<div class="callout warn">未找到与「${val}」匹配的待取快递。</div>`;
+        return;
+      }
+      if (data.need_phone) {
+        document.getElementById("user-disambiguate").style.display = "block";
+        document.getElementById("user-disambiguate-phone").value = "";
+        document.getElementById("user-disambiguate-phone").focus();
+        document.getElementById("user-result-area").innerHTML =
+          `<p style="color:var(--muted);font-size:13px;">共发现 ${data.distinct_count} 位名叫「${val}」的收件人，为保护隐私，请在上方输入本人完整手机号确认。</p>`;
+        return;
+      }
+      currentUserPhone = mode === "phone" ? val : null;
+      renderUserList(data.items, currentUserPhone);
+    }
+
+    async function confirmDisambiguate() {
+      const phone = document.getElementById("user-disambiguate-phone").value.trim();
+      if (!phone) return showToast("请输入手机号！", "warn");
+      const data = await api(`/api/user/query?phone=${encodeURIComponent(phone)}`);
+      if (data.count === 0) return showToast("未找到该手机号对应的待取快递！", "error");
+      document.getElementById("user-disambiguate").style.display = "none";
+      currentUserPhone = phone;
+      renderUserList(data.items, phone);
+    }
+
+    function renderUserList(items, exactPhone) {
+      const owner = items[0];
+      // Smart pickup route recommendation (small/urgent first, bulky large items last)
+      const routeSteps = items.map(p => `${COMP_NAME[p.company]}${p.area}架${p.layer}层${p.zone===2?'(大件)':''}`);
+      const hasLarge = items.some(p => p.zone === 2);
+      document.getElementById("user-route-tip").innerHTML = items.length > 1
+        ? `<div class="callout"><strong>🧭 智能取件路线推荐：</strong>${routeSteps.join(" → ")}${hasLarge ? "（已自动将大件排在最后拿，搬运更省力！）" : ""}</div>`
+        : "";
+
+      const rows = items.map(p => `
+        <tr>
+          <td><span class="code-tag">${p.pickup_code}</span></td>
+          <td><span class="pill pill-company">${COMP_NAME[p.company]}</span></td>
+          <td>${p.area}架-${p.layer}层-${p.col}列</td>
+          <td><span class="pill ${ZONE_PILL[p.zone]}">${ZONE_NAME[p.zone]}</span></td>
+          <td>${p.id}</td>
+          <td><button class="btn btn-success btn-sm" onclick="pickupFromUserList('${p.pickup_code}')">确认取件</button></td>
+        </tr>`).join("");
+
+      const allBtn = exactPhone
+        ? `<button class="btn btn-primary btn-sm" onclick="pickupAllForUser('${exactPhone}')">⚡ 一键全取（${items.length}件）</button>`
+        : "";
+
+      document.getElementById("user-result-area").innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+          <div style="font-size:14px;font-weight:700;color:var(--green);">找到 ${items.length} 件待取快递（${owner.recipient} · ${owner.phone_masked}）</div>
+          ${allBtn}
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>取件码</th><th>公司</th><th>货架位置</th><th>分区</th><th>快递编号</th><th>操作</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>`;
+    }
+
+    async function pickupFromUserList(code) {
+      const res = await api("/api/user/pickup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code })
+      });
+      if (!res.ok) return showToast(res.error, "error");
+      addReceipt(res.package);
+      showToast(`取件成功：${code} 已核销出库！`, "success");
+      if (res.remaining.length === 0) {
+        document.getElementById("user-route-tip").innerHTML = "";
+        document.getElementById("user-result-area").innerHTML = `<div class="callout success">🎉 ${res.package.recipient} 名下全部待取快递已取齐！</div>`;
+      } else {
+        renderUserList(res.remaining, currentUserPhone);
+      }
+    }
+
+    async function pickupAllForUser(phone) {
+      const res = await api("/api/user/pickup_all", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone })
+      });
+      if (!res.ok) return showToast(res.error || "一键全取失败", "error");
+      res.removed.forEach(p => addReceipt(p));
+      showToast(`一键全取成功，共核销 ${res.count} 件快递！`, "success");
+      document.getElementById("user-route-tip").innerHTML = "";
+      document.getElementById("user-result-area").innerHTML = `<div class="callout success">🎉 一键全取完成！共取出 ${res.count} 件快递，已生成电子凭证。</div>`;
+    }
+
+    async function lookupDirectCode() {
+      const code = document.getElementById("direct-code-input").value.trim();
+      document.getElementById("direct-pickup-reminder").innerHTML = "";
+      if (!code) return showToast("请输入取件码！", "warn");
+      const data = await api(`/api/user/query?code=${encodeURIComponent(code)}`);
+      const box = document.getElementById("direct-code-preview");
+      if (data.count === 0) {
+        box.innerHTML = `<div class="callout warn">未找到取件码为 <strong>${code}</strong> 的待取快递，请核对是否输错或已取走。</div>`;
+        return;
+      }
+      const p = data.items[0];
+      box.innerHTML = `
+        <div class="callout" style="margin-top:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span class="code-tag">${p.pickup_code}</span>
+            <span class="pill ${ZONE_PILL[p.zone]}">${ZONE_NAME[p.zone]}</span>
+          </div>
+          <div style="font-size:13.5px;line-height:1.85;">
+            <div><strong>货架位置：</strong>${COMP_NAME[p.company]} ${p.area}号架 第${p.layer}层 第${p.col}列</div>
+            <div><strong>收 件 人：</strong>${p.recipient}（${p.phone_masked}）</div>
+            <div><strong>快递编号：</strong>${p.id} &nbsp;|&nbsp; <strong>到件：</strong>${fmtTime(p.arrival_time)}</div>
+          </div>
+          <div style="margin-top:12px;">
+            <button class="btn btn-success btn-sm" onclick="confirmDirectPickup('${p.pickup_code}')">✅ 确认取走该快递</button>
+          </div>
+        </div>`;
+    }
+
+    async function confirmDirectPickup(code) {
+      const res = await api("/api/user/pickup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code })
+      });
+      if (!res.ok) return showToast(res.error, "error");
+      addReceipt(res.package);
+      showToast(`取件成功：${code} 已核销出库！`, "success");
+      document.getElementById("direct-code-preview").innerHTML =
+        `<div class="callout success">✅ 快递 <strong>${res.package.id}</strong>（取件码 ${res.package.pickup_code}）已核销出库！</div>`;
+      const rem = res.remaining;
+      const rbox = document.getElementById("direct-pickup-reminder");
+      if (rem.length === 0) {
+        rbox.innerHTML = `<div class="callout success">🎉 ${res.package.recipient} 名下已无其他待取快递，全部取齐！</div>`;
+      } else {
+        const listHtml = rem.map(x => `<li><strong>${x.pickup_code}</strong>（${COMP_NAME[x.company]} ${x.area}架-${x.layer}层-${x.col}列 | ${ZONE_NAME[x.zone]}）</li>`).join("");
+        rbox.innerHTML = `<div class="callout warn"><strong>⚠️ 防漏拿提醒：</strong>${res.package.recipient} 名下还有 <strong>${rem.length}</strong> 件待取快递：<ul style="margin:6px 0 0 18px;">${listHtml}</ul></div>`;
+      }
+    }
+
+    // ==================== ADMIN PORTAL LOGIC ====================
+    async function refreshAdminSummary() {
+      const data = await api("/api/admin/summary");
+      if (!data || data.ok === false) return;
+      document.getElementById("kpi-total").textContent = data.total;
+      document.getElementById("kpi-urgent").textContent = data.urgent;
+      document.getElementById("kpi-large").textContent = data.large;
+      document.getElementById("kpi-small").textContent = data.small;
+
+      const top = data.top_package;
+      const topBox = document.getElementById("top-heap-card");
+      if (!top) {
+        topBox.innerHTML = `<div class="callout warn">当前优先队列为空，没有待调度快递。</div>`;
+      } else {
+        topBox.innerHTML = `
+          <div style="border:1.5px solid #fecaca;background:var(--red-soft);border-radius:12px;padding:16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <span class="code-tag">${top.pickup_code}</span>
+              <span class="pill ${ZONE_PILL[top.zone]}">${top.is_urgent ? "★ " : ""}${ZONE_NAME[top.zone]}</span>
+            </div>
+            <div style="font-size:14px;line-height:1.85;">
+              <div><strong>收件人：</strong>${top.recipient}（${top.phone}）</div>
+              <div><strong>货架位置：</strong>${COMP_NAME[top.company]} ${top.area}号架 第${top.layer}层 第${top.col}列</div>
+              <div><strong>到件时间：</strong>${fmtTime(top.arrival_time)} &nbsp;|&nbsp; <strong>编号：</strong>${top.id}</div>
+            </div>
+          </div>`;
+      }
+
+      const hs = data.hash_stats;
+      document.getElementById("hash-stats-grid").innerHTML = `
+        <div class="kpi-card"><div><div class="kpi-label">空闲节点栈 free_top</div><div class="kpi-value" style="font-size:24px;">${hs.free_top}</div><div class="kpi-sub">剩余静态节点槽位</div></div></div>
+        <div class="kpi-card small"><div><div class="kpi-label">手机号哈希桶占用</div><div class="kpi-value" style="font-size:24px;color:var(--green);">${hs.phone_used_buckets} / ${hs.buckets}</div><div class="kpi-sub">最长桶链表：${hs.phone_max_chain} 条</div></div></div>
+        <div class="kpi-card large"><div><div class="kpi-label">姓名哈希桶占用</div><div class="kpi-value" style="font-size:24px;color:var(--amber);">${hs.name_used_buckets} / ${hs.buckets}</div><div class="kpi-sub">最长桶链表：${hs.name_max_chain} 条</div></div></div>
+        <div class="kpi-card urgent"><div><div class="kpi-label">装填因子 α</div><div class="kpi-value" style="font-size:24px;color:var(--blue);">${(data.total / hs.buckets).toFixed(2)}</div><div class="kpi-sub">质数桶数 257</div></div></div>
+      `;
+
+      document.getElementById("heap-preview-grid").innerHTML = data.heap_preview.map((p, idx) => `
+        <div class="heap-node ${idx === 0 ? "root" : ""}">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+            <strong style="font-family:Consolas,monospace;font-size:12px;color:${idx===0?'var(--red)':'var(--blue)'};">data[${idx}] ${idx===0?'(堆顶)':`← 父[${Math.floor((idx-1)/2)}]`}</strong>
+            <span class="pill ${ZONE_PILL[p.zone]}">${ZONE_NAME[p.zone]}</span>
+          </div>
+          <div style="font-size:13px;font-weight:700;">${p.pickup_code} · ${p.recipient}</div>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">${COMP_NAME[p.company]}${p.area}架-${p.layer}层-${p.col}列 | ${fmtTime(p.arrival_time)}</div>
+        </div>
+      `).join("");
+
+      const logRows = (data.audit_logs || []).map(l => `
+        <tr>
+          <td style="font-family:Consolas,monospace;white-space:nowrap;">${l.time}</td>
+          <td><span class="pill pill-company">${l.actor}</span></td>
+          <td style="font-weight:700;white-space:nowrap;">${l.action}</td>
+          <td style="color:var(--muted);">${l.detail}</td>
+        </tr>`).join("");
+      document.getElementById("audit-log-box").innerHTML =
+        `<table><thead><tr><th>时间</th><th>操作方</th><th>动作</th><th>详情</th></tr></thead><tbody>${logRows}</tbody></table>`;
+    }
+
+    function selectCompany(c) {
+      curCompany = c;
+      curShelf = 1;
+      [1, 2, 3].forEach(i => {
+        document.getElementById("comp-btn-" + i).className = i === c ? "btn btn-sm btn-primary" : "btn btn-sm btn-outline";
+      });
+      renderShelf();
+    }
+
+    async function renderShelf() {
+      const limit = curCompany === 3 ? 16 : 3;
+      const bar = document.getElementById("shelf-num-bar");
+      bar.innerHTML = "";
+      for (let s = 1; s <= limit; s++) {
+        const b = document.createElement("button");
+        b.className = "shelf-num-btn" + (s === curShelf ? " active" : "");
+        b.textContent = `${s}号架`;
+        b.onclick = () => { curShelf = s; renderShelf(); };
+        bar.appendChild(b);
+      }
+
+      document.getElementById("shelf-title").textContent = `${COMP_NAME[curCompany]} ${curShelf}号架占用视图（1~4层限8件 / 5~6层大件限4件）`;
+      const data = await api(`/api/admin/packages?company=${curCompany}&area=${curShelf}`);
+      if (!data || !data.items) return;
+      const slotMap = {};
+      data.items.forEach(p => {
+        const key = `${p.layer}-${p.col}`;
+        if (!slotMap[key]) slotMap[key] = [];
+        slotMap[key].push(p);
+      });
+
+      const container = document.getElementById("shelf-grid-container");
+      container.innerHTML = "";
+      for (let l = 1; l <= 6; l++) {
+        const isLargeLayer = l >= 5;
+        const maxC = isLargeLayer ? 4 : 8;
+        const rowDiv = document.createElement("div");
+        rowDiv.className = "shelf-layer";
+        const lbl = document.createElement("div");
+        lbl.className = "layer-label";
+        lbl.innerHTML = `第 ${l} 层 ${l===1?'(顶)':(l===6?'(底)':'')}<small>${isLargeLayer?'大件层·限4件':'常规层·限8件'}</small>`;
+        const slotsDiv = document.createElement("div");
+        slotsDiv.className = "slot-row" + (isLargeLayer ? " large-row" : "");
+
+        for (let c = 1; c <= maxC; c++) {
+          const pkgs = slotMap[`${l}-${c}`] || [];
+          const cell = document.createElement("div");
+          if (pkgs.length === 0) {
+            cell.className = "slot";
+            cell.textContent = `空(${c})`;
+          } else {
+            const topPkg = pkgs.reduce((a, b) => (b.zone > a.zone ? b : a), pkgs[0]);
+            cell.className = `slot occupied zone-${topPkg.zone}`;
+            cell.innerHTML = `<span class="slot-code">${topPkg.pickup_code}</span><span class="slot-name">${topPkg.recipient}${pkgs.length>1?` +${pkgs.length-1}`:''}</span>`;
+            cell.onclick = () => showSlotDetail(pkgs, cell);
+          }
+          slotsDiv.appendChild(cell);
+        }
+        rowDiv.appendChild(lbl);
+        rowDiv.appendChild(slotsDiv);
+        container.appendChild(rowDiv);
+      }
+
+      const u = data.items.filter(x => x.zone === 3).length;
+      const lg = data.items.filter(x => x.zone === 2).length;
+      const sm = data.items.filter(x => x.zone === 1).length;
+      document.getElementById("shelf-footer-stats").textContent =
+        `该货架当前共 ${data.count} 件待取（加急 ${u} | 大件 ${lg} | 小件 ${sm}）· 点击任意有色格位操作`;
+    }
+
+    function showSlotDetail(pkgs, cellEl) {
+      document.querySelectorAll(".slot.selected").forEach(s => s.classList.remove("selected"));
+      cellEl.classList.add("selected");
+      document.getElementById("slot-detail-box").innerHTML = pkgs.map(p => `
+        <div style="border:1.5px solid var(--border);border-radius:11px;padding:14px;margin-bottom:10px;background:var(--surface-2);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span class="code-tag">${p.pickup_code}</span>
+            <span class="pill ${ZONE_PILL[p.zone]}">${ZONE_NAME[p.zone]}</span>
+          </div>
+          <div style="font-size:13.5px;line-height:1.8;">
+            <div><strong>收 件 人：</strong>${p.recipient}（${p.phone}）</div>
+            <div><strong>货架坐标：</strong>${COMP_NAME[p.company]} ${p.area}号架 第${p.layer}层 第${p.col}列</div>
+            <div><strong>快递编号：</strong>${p.id}</div>
+            <div><strong>到件时间：</strong>${fmtTime(p.arrival_time)}</div>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
+            ${p.is_urgent ? "" : `<button class="btn btn-amber btn-sm" onclick="upgradeUrgent('${p.pickup_code}')">⚡ 升级加急</button>`}
+            <button class="btn btn-danger btn-sm" onclick="adminRemove('${p.pickup_code}')">🗑️ 核销出库</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function upgradeUrgent(code) {
+      const res = await api("/api/admin/upgrade_urgent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code })
+      });
+      if (!res.ok) return showToast(res.error, "error");
+      showToast(`${code} 已升级为加急件，并自动 sift_up 提升优先队列顺位！`, "success");
+      await refreshAdminSummary();
+      await renderShelf();
+      if (document.getElementById("admin-search-input").value.trim()) adminSearch();
+    }
+
+    async function adminRemove(code) {
+      const res = await api("/api/admin/remove", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code })
+      });
+      if (!res.ok) return showToast(res.error, "error");
+      showToast(`已核销出库：${code}`, "success");
+      document.getElementById("slot-detail-box").innerHTML = `<div class="callout success">✅ 取件码 <strong>${code}</strong> 已成功核销出库！</div>`;
+      await refreshAdminSummary();
+      await renderShelf();
+      if (document.getElementById("admin-search-input").value.trim()) adminSearch();
+    }
+
+    async function adminSearch() {
+      const mode = document.getElementById("admin-search-mode").value;
+      const val = document.getElementById("admin-search-input").value.trim();
+      if (!val) return showToast("请输入查询关键词！", "warn");
+      const data = await api(`/api/admin/packages?${mode}=${encodeURIComponent(val)}`);
+      const box = document.getElementById("admin-search-result");
+      if (!data.items || data.count === 0) {
+        box.innerHTML = `<div class="callout warn">未找到与「${val}」匹配的在库快递。</div>`;
+        return;
+      }
+      const rows = data.items.map(p => `
+        <tr>
+          <td><span class="code-tag">${p.pickup_code}</span></td>
+          <td>${COMP_NAME[p.company]} ${p.area}架-${p.layer}层-${p.col}列</td>
+          <td><span class="pill ${ZONE_PILL[p.zone]}">${ZONE_NAME[p.zone]}</span></td>
+          <td>${p.recipient}</td>
+          <td style="font-family:Consolas,monospace;">${p.phone}</td>
+          <td style="font-family:Consolas,monospace;">${fmtTime(p.arrival_time)}</td>
+          <td style="white-space:nowrap;">
+            ${p.is_urgent ? "" : `<button class="btn btn-amber btn-sm" onclick="upgradeUrgent('${p.pickup_code}')">⚡加急</button> `}
+            <button class="btn btn-danger btn-sm" onclick="adminRemove('${p.pickup_code}')">核销</button>
+          </td>
+        </tr>`).join("");
+      box.innerHTML = `
+        <div style="margin:8px 0;font-weight:700;color:var(--green);">共检索到 ${data.count} 件匹配快递：</div>
+        <table><thead><tr><th>取件码</th><th>货架位置</th><th>分区</th><th>收件人</th><th>手机号</th><th>到件时间</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`;
+    }
+
+    async function submitSmartAdd() {
+      const payload = {
+        recipient: document.getElementById("add-name").value.trim(),
+        phone: document.getElementById("add-phone").value.trim(),
+        company: Number(document.getElementById("add-company").value),
+        pkg_type: Number(document.getElementById("add-type").value),
+        id: document.getElementById("add-id").value.trim(),
+        arrival_time: document.getElementById("add-time").value.trim()
+      };
+      const res = await api("/api/admin/add", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) return showToast(res.error, "error");
+      const p = res.package;
+      showToast(`入库成功！分配 ${COMP_NAME[p.company]}${p.area}架-${p.layer}层-${p.col}列，取件码 ${p.pickup_code}`, "success");
+      document.getElementById("add-result-box").innerHTML = `
+        <div class="callout success">
+          <strong>✨ 智能分配入库成功！</strong><br/>
+          取件码：<span class="code-tag">${p.pickup_code}</span> &nbsp;
+          货架：<strong>${COMP_NAME[p.company]} ${p.area}号架 第${p.layer}层 第${p.col}列</strong>（${ZONE_NAME[p.zone]}）
+        </div>`;
+      document.getElementById("add-name").value = "";
+      document.getElementById("add-phone").value = "";
+      document.getElementById("add-id").value = "";
+      await refreshAdminSummary();
+    }
+
+    async function popTopPackage() {
+      const res = await api("/api/admin/pop", { method: "POST" });
+      if (!res.ok) return showToast(res.error, "error");
+      const p = res.package;
+      showToast(`优先出库成功：${p.pickup_code}（${p.recipient}）`, "success");
+      document.getElementById("pop-history-box").innerHTML = `
+        <div class="callout success">
+          <strong>🚀 刚刚调度出库：</strong>${p.pickup_code} · ${p.recipient}（${COMP_NAME[p.company]}${p.area}架-${p.layer}层-${p.col}列 | ${ZONE_NAME[p.zone]} | ${fmtTime(p.arrival_time)}）
+        </div>`;
+      await refreshAdminSummary();
+    }
+
+    async function checkOverdue() {
+      const dl = document.getElementById("overdue-input").value.trim();
+      if (!/^\d{12}$/.test(dl)) return showToast("请输入 12 位时间戳 YYYYMMDDHHMM！", "warn");
+      const data = await api(`/api/admin/packages?overdue_before=${dl}`);
+      const box = document.getElementById("overdue-result");
+      if (!data.items || data.count === 0) {
+        box.innerHTML = `<div class="callout success">没有早于 ${fmtTime(dl)} 的滞留件，货架周转良好！</div>`;
+        return;
+      }
+      const rows = data.items.map(p => `
+        <tr>
+          <td style="font-family:Consolas,monospace;">${fmtTime(p.arrival_time)}</td>
+          <td><span class="code-tag">${p.pickup_code}</span></td>
+          <td>${COMP_NAME[p.company]} ${p.area}架-${p.layer}层-${p.col}列</td>
+          <td><span class="pill ${ZONE_PILL[p.zone]}">${ZONE_NAME[p.zone]}</span></td>
+          <td>${p.recipient}</td>
+          <td>${p.phone}</td>
+          <td><button class="btn btn-danger btn-sm" onclick="adminRemove('${p.pickup_code}').then(checkOverdue)">清架核销</button></td>
+        </tr>`).join("");
+      box.innerHTML = `
+        <div style="margin:10px 0;font-weight:700;color:var(--red);">共排查出 ${data.count} 件滞留快递（按最早到件排列）：</div>
+        <table><thead><tr><th>到件时间</th><th>取件码</th><th>货架位置</th><th>分区</th><th>收件人</th><th>手机号</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`;
+    }
+
+    async function loadZoneList(z) {
+      const data = await api(`/api/admin/packages?zone=${z}`);
+      const rows = data.items.slice(0, 60).map(p => `
+        <tr>
+          <td><span class="pill pill-company">${COMP_NAME[p.company]}</span></td>
+          <td>${p.area}架-${p.layer}层-${p.col}列</td>
+          <td><span class="code-tag">${p.pickup_code}</span></td>
+          <td>${p.recipient}</td>
+          <td>${p.phone}</td>
+          <td style="font-family:Consolas,monospace;">${fmtTime(p.arrival_time)}</td>
+        </tr>`).join("");
+      document.getElementById("zone-result").innerHTML = `
+        <div style="margin:10px 0;font-weight:700;">${ZONE_NAME[z]} 共 ${data.count} 件（展示前 ${Math.min(60, data.count)} 条）：</div>
+        <table><thead><tr><th>公司</th><th>货架位置</th><th>取件码</th><th>收件人</th><th>手机号</th><th>到件时间</th></tr></thead><tbody>${rows}</tbody></table>`;
+    }
+
+    async function reloadData() {
+      const res = await api("/api/admin/reload", { method: "POST" });
+      if (res.ok) {
+        showToast(`已从 data.txt 重新加载 ${res.loaded} 条记录！`, "success");
+        await refreshAdminSummary();
+        await renderShelf();
+      }
+    }
+
+    async function resetDemoData() {
+      const res = await api("/api/admin/reset_demo", { method: "POST" });
+      if (res.ok) {
+        showToast(`已重新生成并加载 ${res.loaded} 条测试数据！`, "success");
+        await refreshAdminSummary();
+        await renderShelf();
+      }
+    }
+
+    // ==================== MINI ALGORITHM SANDBOX ====================
+    let sbFrames = [];
+    let sbIdx = 0;
+
+    function sbBaseState() {
+      return {
+        heap: [
+          { code: "SF-1-2-01", name: "张伟", phone: "1380001", urgent: 1, time: "12-19 09:00", pnode: 0 },
+          { code: "JD-1-3-01", name: "李轩", phone: "1380002", urgent: 0, time: "12-19 10:00", pnode: 1 },
+          { code: "3-2-01",    name: "王芳", phone: "1380007", urgent: 0, time: "12-19 11:00", pnode: 2 }
+        ],
+        // bucket = last digit % 5 -> 1380001->1, 1380002->2, 1380007->2 (collision in bucket 2!)
+        head: [-1, 0, 2, -1, -1],
+        nodes: {
+          0: { id: 0, heap_idx: 0, bucket: 1, prev: -1, next: -1, label: "张伟(1380001)" },
+          1: { id: 1, heap_idx: 1, bucket: 2, prev: 2,  next: -1, label: "李轩(1380002)" },
+          2: { id: 2, heap_idx: 2, bucket: 2, prev: -1, next: 1,  label: "王芳(1380007)" }
+        },
+        freeStack: [7, 6, 5, 4, 3],
+        hlHeap: {},
+        hlBucket: -1,
+        hlNodes: {},
+        hlTopStack: false,
+        explain: "💡 <strong>初始状态：</strong>已有 3 件快递。注意桶 <code>head[2]</code> 挂着 <strong>2 个节点组成双向链表</strong>（<code>nodes[2] 王芳 ↔ nodes[1] 李轩</code>），因为 1380007%5 == 1380002%5 == 2（故意制造哈希碰撞方便观察！）。"
+      };
+    }
+
+    function sbClone(s) { return JSON.parse(JSON.stringify(s)); }
+
+    function sbBuildPushFrames() {
+      const f0 = sbBaseState();
+      f0.explain = "🎬 <strong>【演示 1：入库 push()】准备入库新包裹：</strong><code>SF-1-2-02 · 赵敏 · 1380002（加急件，08:30 到）</code>。注意：她和李轩手机号相同（同手机号多件），且她是<strong>更早到的加急件</strong>，等下会触发堆上浮！点「▶ 下一步」开始。";
+
+      const f1 = sbClone(f0);
+      f1.heap.push({ code: "SF-1-2-02", name: "赵敏", phone: "1380002", urgent: 1, time: "12-19 08:30", pnode: "?" });
+      f1.hlHeap = { 3: "hl-blue" };
+      f1.explain = "<strong>第 1/5 步 · 放入堆尾：</strong>把新包裹先放进 <code>data[3]</code>（此时 <code>pos = 3</code>，堆的最后一个位置）。还没建哈希索引，也没上浮。";
+
+      const f2 = sbClone(f1);
+      f2.freeStack.pop(); // pops 3
+      f2.hlTopStack = true;
+      f2.explain = "<strong>第 2/5 步 · O(1) 从空闲栈借节点：</strong>不用 <code>malloc</code>！直接从 <code>free_stack</code> 栈顶弹出空闲编号 <code>node_id = 3</code>（<code>free_top</code> 从 5 变 4）。";
+
+      const f3 = sbClone(f2);
+      f3.heap[3].pnode = 3;
+      f3.nodes[3] = { id: 3, heap_idx: 3, bucket: 2, prev: -1, next: 2, label: "赵敏(1380002)" };
+      f3.nodes[2].prev = 3;
+      f3.head[2] = 3;
+      f3.hlHeap = { 3: "hl-green" };
+      f3.hlBucket = 2;
+      f3.hlNodes = { 3: "hl-green", 2: "hl-amber" };
+      f3.explain = "<strong>第 3/5 步 · 桶头插法挂进双向链表：</strong>算桶号 <code>1380002 % 5 = 2</code>。把 <code>nodes[3]</code> 插到 <code>head[2]</code> 最前面：<code>nodes[3].next = 2</code>、原桶头 <code>nodes[2].prev = 3</code>、<code>head[2] = 3</code>；同时记录反向指针 <code>phone_node[3] = 3</code>。";
+
+      const f4 = sbClone(f3);
+      // swap data[3] with parent data[1]
+      [f4.heap[3], f4.heap[1]] = [f4.heap[1], f4.heap[3]];
+      f4.nodes[3].heap_idx = 1;
+      f4.nodes[1].heap_idx = 3;
+      f4.hlHeap = { 1: "hl-amber", 3: "hl-amber" };
+      f4.hlNodes = { 3: "hl-amber", 1: "hl-amber" };
+      f4.hlBucket = 2;
+      f4.explain = "<strong>第 4/5 步 · sift_up 第 1 次交换 + 同步回写 heap_idx：</strong><code>data[3]</code>(加急) 优先级高于父节点 <code>data[1]</code>(普通) → 调用 <code>swap_heap_items(3, 1)</code>！交换包裹的同时，<strong>把右面 <code>nodes[3].heap_idx</code> 改成 1、<code>nodes[1].heap_idx</code> 改成 3</strong>，防止哈希表指错人！";
+
+      const f5 = sbClone(f4);
+      // swap data[1] with parent data[0] (08:30 < 09:00)
+      [f5.heap[1], f5.heap[0]] = [f5.heap[0], f5.heap[1]];
+      f5.nodes[3].heap_idx = 0;
+      f5.nodes[0].heap_idx = 1;
+      f5.hlHeap = { 0: "hl-green", 1: "hl-blue" };
+      f5.hlNodes = { 3: "hl-green", 0: "hl-blue" };
+      f5.hlBucket = -1;
+      f5.explain = "<strong>第 5/5 步 · sift_up 登顶完成！</strong><code>data[1]</code>(加急 08:30) 比堆顶 <code>data[0]</code>(加急 09:00) 更早到 → 再次交换并回写 <code>nodes[3].heap_idx = 0</code>、<code>nodes[0].heap_idx = 1</code>。入库圆满结束，堆序与哈希 100% 同步！";
+
+      return [f0, f1, f2, f3, f4, f5];
+    }
+
+    function sbBuildPopFrames() {
+      const f0 = sbBaseState();
+      f0.explain = "🎬 <strong>【演示 2：优先出库 pop()】准备弹出堆顶：</strong>当前堆顶 <code>data[0]</code> 是 <code>张伟(1380001)</code>（唯一加急件）。点「▶ 下一步」看它怎么 O(1) 清理哈希节点并修复二叉堆！";
+
+      const f1 = sbClone(f0);
+      f1.hlHeap = { 0: "hl-red" };
+      f1.hlNodes = { 0: "hl-red" };
+      f1.hlBucket = 1;
+      f1.explain = "<strong>第 1/4 步 · 凭反向指针 O(1) 定位哈希节点：</strong>要删 <code>data[0]</code>，根本不用遍历哈希表！直接读 <code>phone_node[0] = 0</code>，一步锁定右侧 <code>head[1]</code> 里的 <code>nodes[0]</code>。";
+
+      const f2 = sbClone(f1);
+      delete f2.nodes[0];
+      f2.head[1] = -1;
+      f2.freeStack.push(0);
+      f2.hlBucket = 1;
+      f2.hlTopStack = true;
+      f2.explain = "<strong>第 2/4 步 · 摘除节点 + 压回空闲栈：</strong>把 <code>nodes[0]</code> 从桶 1 链表摘除（<code>head[1]</code> 变回 <code>-1</code> 空桶），再把编号 <code>0</code> <strong>压回 <code>free_stack</code> 栈顶</strong>（<code>free_top</code> 从 5 变 6），下次入库直接复用！";
+
+      const f3 = sbClone(f2);
+      const last = f3.heap.pop(); // 王芳 pnode=2
+      f3.heap[0] = last;
+      f3.nodes[2].heap_idx = 0;
+      f3.hlHeap = { 0: "hl-amber" };
+      f3.hlNodes = { 2: "hl-amber" };
+      f3.hlBucket = 2;
+      f3.explain = "<strong>第 3/4 步 · 堆尾补位到堆顶 + 回写 heap_idx：</strong>把原堆尾 <code>data[2] 王芳</code> 挪到 <code>data[0]</code>，把 <code>phone_node[0]</code> 改成 <code>2</code>，并立刻把右侧 <code>nodes[2].heap_idx</code> 从 2 改写成 <code>0</code>！";
+
+      const f4 = sbClone(f3);
+      // sift_down: 李轩 (10:00) < 王芳 (11:00) -> swap 0 and 1
+      [f4.heap[0], f4.heap[1]] = [f4.heap[1], f4.heap[0]];
+      f4.nodes[1].heap_idx = 0;
+      f4.nodes[2].heap_idx = 1;
+      f4.hlHeap = { 0: "hl-green", 1: "hl-blue" };
+      f4.hlNodes = { 1: "hl-green", 2: "hl-blue" };
+      f4.hlBucket = 2;
+      f4.explain = "<strong>第 4/4 步 · sift_down(0) 恢复堆序：</strong>比较 <code>data[0] 王芳(11:00)</code> 和左孩子 <code>data[1] 李轩(10:00)</code>，李轩更早到 → 交换并回写 <code>nodes[1].heap_idx = 0</code>、<code>nodes[2].heap_idx = 1</code>。优先出库完成！";
+
+      return [f0, f1, f2, f3, f4];
+    }
+
+    function sbBuildFindFrames() {
+      const f0 = sbBaseState();
+      f0.explain = "🎬 <strong>【演示 3：哈希查找 find_by_phone()】查找手机号 <code>1380002</code>（李轩）：</strong>注意看它如何跳过同桶碰撞的王芳，精准命中李轩！点「▶ 下一步」开始。";
+
+      const f1 = sbClone(f0);
+      f1.hlBucket = 2;
+      f1.explain = "<strong>第 1/3 步 · 计算哈希桶号：</strong>调用 <code>hash(\"1380002\") % 5 = 2</code>，直接跳到 <code>head[2]</code>！完全跳过桶 0、1、3、4，无需全表扫描。";
+
+      const f2 = sbClone(f1);
+      f2.hlBucket = 2;
+      f2.hlNodes = { 2: "hl-red" };
+      f2.hlHeap = { 2: "hl-red" };
+      f2.explain = "<strong>第 2/3 步 · 检查桶头 nodes[2] → 发现哈希碰撞，跳过！</strong>读 <code>nodes[2].heap_idx = 2</code> → 去查 <code>data[2].phone</code> 是 <code>1380007</code> ≠ <code>1380002</code>！这就是为什么<strong>必须用 <code>strcmp</code> 过滤哈希碰撞</strong>。接着沿 <code>next = 1</code> 继续走。";
+
+      const f3 = sbClone(f1);
+      f3.hlBucket = 2;
+      f3.hlNodes = { 1: "hl-green" };
+      f3.hlHeap = { 1: "hl-green" };
+      f3.explain = "<strong>第 3/3 步 · 检查 nodes[1] → strcmp == 0 精准命中！</strong>读 <code>nodes[1].heap_idx = 1</code> → <code>data[1].phone</code> 是 <code>1380002</code>（李轩，JD-1-3-01），收入结果数组！再看 <code>next = -1</code> 到达链表尾，查找结束，全程只查了 2 次！";
+
+      return [f0, f1, f2, f3];
+    }
+
+    function sbRender() {
+      if (!sbFrames.length) return;
+      const st = sbFrames[sbIdx];
+      document.getElementById("sb-explain").innerHTML = st.explain;
+      document.getElementById("sb-progress").textContent = `当前进度：第 ${sbIdx} / ${sbFrames.length - 1} 步`;
+      document.getElementById("sb-prev-btn").disabled = sbIdx <= 0;
+      document.getElementById("sb-next-btn").disabled = sbIdx >= sbFrames.length - 1;
+
+      // Render Heap
+      document.getElementById("sb-heap-view").innerHTML = st.heap.map((p, i) => `
+        <div class="sb-item ${st.hlHeap[i] || ""}">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-family:Consolas,monospace;">data[${i}] ${i===0?'(堆顶)':`← 父[${Math.floor((i-1)/2)}]`}</strong>
+            <span class="pill ${p.urgent ? 'pill-urgent' : 'pill-small'}">${p.urgent ? '★ 加急' : '普通'} · ${p.time}</span>
+          </div>
+          <div style="margin-top:4px;display:flex;justify-content:space-between;align-items:center;">
+            <span><strong>${p.code}</strong> · ${p.name} (${p.phone})</span>
+            <span style="font-family:Consolas,monospace;font-size:11.5px;color:var(--amber);font-weight:700;">phone_node[${i}] = ${p.pnode}</span>
+          </div>
+        </div>
+      `).join("");
+
+      // Render Buckets + Linked Lists
+      let bHtml = "";
+      for (let b = 0; b < 5; b++) {
+        const h = st.head[b];
+        let chain = "";
+        if (h === -1) {
+          chain = `<span style="font-size:12px;color:#94a3b8;font-family:Consolas,monospace;">→ -1 (空桶)</span>`;
+        } else {
+          let cur = h;
+          let guard = 0;
+          while (cur !== -1 && st.nodes[cur] && guard++ < 10) {
+            const nd = st.nodes[cur];
+            chain += `<span style="color:#64748b;font-weight:700;">⇄</span>
+              <div class="node-chip ${st.hlNodes[cur] || ""}">
+                <div><strong>nodes[${nd.id}]</strong> · ${nd.label}</div>
+                <div style="color:#475569;">heap_idx=<strong>${nd.heap_idx}</strong> | prev=${nd.prev} | next=${nd.next}</div>
+              </div>`;
+            cur = nd.next;
+          }
+        }
+        bHtml += `<div class="bucket-row"><div class="bucket-head ${st.hlBucket===b?'active':''}">head[${b}] = ${h}</div>${chain}</div>`;
+      }
+      document.getElementById("sb-buckets-view").innerHTML = bHtml;
+
+      // Render Free Stack
+      document.getElementById("sb-freetop-label").textContent = `free_top = ${st.freeStack.length}`;
+      document.getElementById("sb-stack-view").innerHTML = st.freeStack.map((val, idx) => {
+        const isTop = idx === st.freeStack.length - 1;
+        return `<div class="stack-slot ${isTop && st.hlTopStack ? 'top' : ''}">${val}${isTop ? ' ← 栈顶' : ''}</div>`;
+      }).join("");
+    }
+
+    function sbStartDemo(type) {
+      if (type === "push") sbFrames = sbBuildPushFrames();
+      else if (type === "pop") sbFrames = sbBuildPopFrames();
+      else sbFrames = sbBuildFindFrames();
+      sbIdx = 0;
+      sbRender();
+    }
+
+    function sbStep(delta) {
+      const next = sbIdx + delta;
+      if (next >= 0 && next < sbFrames.length) {
+        sbIdx = next;
+        sbRender();
+      }
+    }
+
+    function sbReset() {
+      sbFrames = [sbBaseState()];
+      sbIdx = 0;
+      sbRender();
+      document.getElementById("sb-progress").textContent = "已重置沙盒 · 请点击上方演示场景";
+    }
+
+    // Init: default to User Portal unless valid admin token exists
+    sbReset();
+    applyRoleView(Boolean(adminToken));
+  </script>
+</body>
+</html>
